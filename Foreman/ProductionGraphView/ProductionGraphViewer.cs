@@ -394,32 +394,85 @@ namespace Foreman {
                         }
                         FinalizeNodePosition(newNodeId);
 
-                        //shift+output drag: also create recipe nodes for each sibling quality output on the origin node and any other selected nodes
+                        // Combined shift+output drag to new recipe node: per-quality-group wiring with optional passthrough.
                         if (shiftQualityExpand && nNodeType == NewNodeType.Consumer && originElement is BaseNodeElement qualityOriginElement
                             && baseItem is { Item: IItem baseItemItem, Quality: IQuality baseItemQuality }
                             && recipeRequestArgs.Recipe is { Recipe: IRecipe qualityRecipeDef, Quality: IQuality baseRecipeQuality }) {
-                            // siblings on the dragged (origin) node
-                            var siblingOutputs = qualityOriginElement.ViewModel.Outputs
-                                .Where(o => o.Item == baseItemItem && o.Quality != null && o.Quality != baseItemQuality)
-                                .OrderBy(o => o.Quality?.Level)
-                                .ToList();
-                            foreach (ItemQualityPair siblingOutput in siblingOutputs) {
-                                if (siblingOutput.Quality is not IQuality siblingQuality)
-                                    continue;
+
+                            bool multiSelect = selectedNodes.Count > 1 && selectedNodes.Contains(qualityOriginElement);
+                            IEnumerable<BaseNodeElement> supplierPool = multiSelect ? selectedNodes : (IEnumerable<BaseNodeElement>)[qualityOriginElement];
+
+                            // Collect all quality groups present across contributing suppliers.
+                            var allQualities = new HashSet<IQuality> { baseItemQuality };
+                            foreach (BaseNodeElement node in supplierPool)
+                                foreach (ItemQualityPair output in node.ViewModel.Outputs)
+                                    if (output.Item == baseItemItem && output.Quality is IQuality q)
+                                        allQualities.Add(q);
+
+                            // The dragged quality's recipe node (newNodeId) is already created; create nodes for sibling qualities.
+                            var qualityToConsumerId = new Dictionary<IQuality, NodeId> { [baseItemQuality] = newNodeId };
+                            foreach (IQuality siblingQuality in allQualities.Where(q => q != baseItemQuality).OrderBy(q => q.Level)) {
                                 NodeId siblingNodeId = Session.Editor.CreateRecipeNode(new RecipeQualityPair(qualityRecipeDef, siblingQuality), newLocation);
-                                FinalizeNodePosition(siblingNodeId, siblingOutput);
+                                FinalizeNodePosition(siblingNodeId, new ItemQualityPair(baseItemItem, siblingQuality));
+                                qualityToConsumerId[siblingQuality] = siblingNodeId;
                             }
-                            // other selected nodes: create recipe nodes for all their quality outputs of the same base item
-                            foreach (BaseNodeElement otherNode in selectedNodes.Where(n => n != qualityOriginElement)) {
-                                var otherOutputs = otherNode.ViewModel.Outputs
-                                    .Where(o => o.Item == baseItemItem && o.Quality != null)
-                                    .OrderBy(o => o.Quality?.Level)
+
+                            // Wire each quality group: passthrough if ≥2 contributors, direct if 1.
+                            // The dragged quality's direct link was already created inside FinalizeNodePosition, so skip it here.
+                            Point midBase = NodeElementDictionary.TryGetValue(newNodeId, out BaseNodeElement? primaryElement)
+                                ? new Point((qualityOriginElement.Location.X + primaryElement.Location.X) / 2,
+                                            (qualityOriginElement.Location.Y + primaryElement.Location.Y) / 2)
+                                : new Point(newLocation.X - 100, newLocation.Y);
+                            if (Grid.ShowGrid) midBase = Grid.AlignToGrid(midBase);
+
+                            var sortedQualities = allQualities.OrderBy(q => q.Level).ToList();
+                            foreach (IQuality quality in sortedQualities) {
+                                if (quality == baseItemQuality) continue; // already wired by FinalizeNodePosition
+                                ItemQualityPair qualityItem = new ItemQualityPair(baseItemItem, quality);
+                                if (!qualityToConsumerId.TryGetValue(quality, out NodeId consumerIdForQuality)) continue;
+
+                                var contributors = supplierPool
+                                    .Where(n => n.ViewModel.Outputs.Contains(qualityItem))
                                     .ToList();
-                                foreach (ItemQualityPair otherOutput in otherOutputs) {
-                                    if (otherOutput.Quality is not IQuality otherQuality)
-                                        continue;
-                                    NodeId otherNodeId = Session.Editor.CreateRecipeNode(new RecipeQualityPair(qualityRecipeDef, otherQuality), newLocation);
-                                    FinalizeNodePosition(otherNodeId, otherOutput, otherNode);
+                                if (contributors.Count == 0) continue;
+
+                                if (contributors.Count >= 2) {
+                                    int qualityOffset = sortedQualities.IndexOf(quality) * 40;
+                                    Point midpoint = new Point(midBase.X, midBase.Y + qualityOffset);
+                                    if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
+
+                                    NodeId passthroughId = Session.Editor.CreatePassthroughNode(qualityItem, midpoint);
+                                    if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController)
+                                        ptController.SetDirection(qualityOriginElement.ViewModel.NodeDirection);
+                                    foreach (BaseNodeElement supplier in contributors)
+                                        Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, qualityItem);
+                                    Session.Editor.CreateLink(passthroughId, consumerIdForQuality, qualityItem);
+                                } else {
+                                    Session.Editor.CreateLink(contributors[0].ViewModel.Id, consumerIdForQuality, qualityItem);
+                                }
+                            }
+
+                            // For the dragged quality group, if multi-select and ≥2 contributors, replace the direct link
+                            // that FinalizeNodePosition already made with a passthrough.
+                            if (multiSelect) {
+                                var draggedContributors = supplierPool
+                                    .Where(n => n.ViewModel.Outputs.Contains(baseItem))
+                                    .ToList();
+                                if (draggedContributors.Count >= 2 && NodeElementDictionary.TryGetValue(newNodeId, out BaseNodeElement? newEl)) {
+                                    int qualityOffset = sortedQualities.IndexOf(baseItemQuality) * 40;
+                                    Point midpoint = new Point(midBase.X, midBase.Y + qualityOffset);
+                                    if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
+
+                                    NodeId passthroughId = Session.Editor.CreatePassthroughNode(baseItem, midpoint);
+                                    if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController2)
+                                        ptController2.SetDirection(qualityOriginElement.ViewModel.NodeDirection);
+                                    // Remove the existing single direct link (if it was created) by finding it.
+                                    var existingLink = Session.View.Links
+                                        .FirstOrDefault(l => l.SupplierId == qualityOriginElement.ViewModel.Id && l.ConsumerId == newNodeId && l.Item == baseItem);
+                                    if (existingLink is not null) Session.Editor.DeleteLink(existingLink.Id);
+                                    foreach (BaseNodeElement supplier in draggedContributors)
+                                        Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, baseItem);
+                                    Session.Editor.CreateLink(passthroughId, newNodeId, baseItem);
                                 }
                             }
                         }
@@ -1225,12 +1278,15 @@ namespace Foreman {
                 UpdateAnnotationLassoPreview();
             }
 
-            bool lockDragAxis = (Control.ModifierKeys & Keys.Shift) != 0;
-            if (Grid.LockDragToAxis != lockDragAxis) {
-                Grid.LockDragToAxis = lockDragAxis;
-                Grid.DragOrigin = Grid.AlignToGrid(MouseDownElement?.Location ?? new Point());
-                if (currentDragOperation == DragOperation.Item)
-                    MouseDownElement?.Dragged(ScreenToGraph(PointToClient(Control.MousePosition)));
+            // Shift is reserved for quality-expand during link drags; don't apply axis lock then.
+            if (draggedLinkElement == null) {
+                bool lockDragAxis = (Control.ModifierKeys & Keys.Shift) != 0;
+                if (Grid.LockDragToAxis != lockDragAxis) {
+                    Grid.LockDragToAxis = lockDragAxis;
+                    Grid.DragOrigin = Grid.AlignToGrid(MouseDownElement?.Location ?? new Point());
+                    if (currentDragOperation == DragOperation.Item)
+                        MouseDownElement?.Dragged(ScreenToGraph(PointToClient(Control.MousePosition)));
+                }
             }
             Invalidate();
         }
@@ -1251,12 +1307,15 @@ namespace Foreman {
                 UpdateAnnotationLassoPreview();
             }
 
-            bool lockDragAxis = (Control.ModifierKeys & Keys.Shift) != 0;
-            if (Grid.LockDragToAxis != lockDragAxis) {
-                Grid.LockDragToAxis = lockDragAxis;
-                Grid.DragOrigin = Grid.AlignToGrid(MouseDownElement?.Location ?? new Point());
-                if (currentDragOperation == DragOperation.Item)
-                    MouseDownElement?.Dragged(ScreenToGraph(PointToClient(Control.MousePosition)));
+            // Shift is reserved for quality-expand during link drags; don't apply axis lock then.
+            if (draggedLinkElement == null) {
+                bool lockDragAxis = (Control.ModifierKeys & Keys.Shift) != 0;
+                if (Grid.LockDragToAxis != lockDragAxis) {
+                    Grid.LockDragToAxis = lockDragAxis;
+                    Grid.DragOrigin = Grid.AlignToGrid(MouseDownElement?.Location ?? new Point());
+                    if (currentDragOperation == DragOperation.Item)
+                        MouseDownElement?.Dragged(ScreenToGraph(PointToClient(Control.MousePosition)));
+                }
             }
             Invalidate();
         }

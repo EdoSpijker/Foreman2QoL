@@ -114,8 +114,106 @@ namespace Foreman.ProductionGraphView.Elements {
         private void EndDrag(Point graphPoint) {
             dragEnded = true;
 
+            // Allow shift to be held at any point during the drag, not just at the moment dragging starts.
+            if (StartConnectionType == LinkType.Output && (Control.ModifierKeys & Keys.Shift) == Keys.Shift)
+                ShiftQualityExpand = true;
+
             if (SupplierElement != null && ConsumerElement != null) //no nulls -> this is a 'link 2 nodes' operation
             {
+                // Combined Feature A+B: shift + output drag to existing recipe node with multiple selected suppliers.
+                // Each quality group gets its own passthrough (if ≥2 contributors) or a direct link (if 1).
+                // Missing consumer recipe nodes for sibling qualities are created on the fly.
+                if (ShiftQualityExpand && StartConnectionType == LinkType.Output
+                    && ConsumerElement.ViewModel is IRecipeNodeViewModel consumerRecipeVm
+                    && consumerRecipeVm.BaseRecipe.Recipe is IRecipe consumerRecipeDef
+                    && this.Item is { Item: IItem draggedItem, Quality: IQuality draggedQuality }) {
+                    bool multiSelect = graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains(SupplierElement);
+
+                    // Collect all quality groups: the dragged quality plus every sibling quality present on any selected supplier.
+                    var allQualities = new HashSet<IQuality> { draggedQuality };
+                    IEnumerable<BaseNodeElement> supplierPool = multiSelect ? graphViewer.SelectedNodes : (IEnumerable<BaseNodeElement>)[SupplierElement];
+                    foreach (BaseNodeElement node in supplierPool)
+                        foreach (ItemQualityPair o in node.ViewModel.Outputs)
+                            if (o.Item == draggedItem && o.Quality is IQuality q)
+                                allQualities.Add(q);
+
+                    // Pre-build a lookup of existing consumer recipe nodes by quality.
+                    var existingConsumerByQuality = new Dictionary<IQuality, NodeId>();
+                    var duplicateConsumerQualities = new HashSet<IQuality>();
+                    foreach (INodeViewModel node in graphViewer.Session.View.Nodes) {
+                        if (node is IRecipeNodeViewModel rvm && rvm.BaseRecipe.Recipe == consumerRecipeDef
+                            && rvm.BaseRecipe.Quality is IQuality rq) {
+                            if (existingConsumerByQuality.ContainsKey(rq))
+                                duplicateConsumerQualities.Add(rq);
+                            else
+                                existingConsumerByQuality[rq] = node.Id;
+                        }
+                    }
+
+                    Point midBase = new Point(
+                        (SupplierElement.Location.X + ConsumerElement.Location.X) / 2,
+                        (SupplierElement.Location.Y + ConsumerElement.Location.Y) / 2);
+                    if (graphViewer.Grid.ShowGrid)
+                        midBase = graphViewer.Grid.AlignToGrid(midBase);
+
+                    foreach (IQuality quality in allQualities.OrderBy(q => q.Level)) {
+                        ItemQualityPair qualityItem = new ItemQualityPair(draggedItem, quality);
+
+                        // Find or create the consumer node for this quality.
+                        NodeId consumerId;
+                        if (quality == draggedQuality) {
+                            consumerId = ConsumerElement.ViewModel.Id;
+                        } else {
+                            if (duplicateConsumerQualities.Contains(quality)) {
+                                UserMessages.Show(
+                                    $"Multiple recipe nodes found for '{consumerRecipeDef.FriendlyName}' ({quality.FriendlyName}). Skipping this quality.",
+                                    "Quality Expand", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                continue;
+                            }
+                            if (!existingConsumerByQuality.TryGetValue(quality, out consumerId)) {
+                                // Create a missing consumer recipe node placed next to ConsumerElement.
+                                consumerId = graphViewer.Session.Editor.CreateRecipeNode(
+                                    new RecipeQualityPair(consumerRecipeDef, quality),
+                                    new Point(ConsumerElement.Location.X + ConsumerElement.Width + 20, ConsumerElement.Location.Y));
+                            }
+                        }
+
+                        if (!graphViewer.Session.View.TryGetNode(consumerId, out INodeViewModel? consumerVm) || consumerVm is null)
+                            continue;
+                        if (!consumerVm.Inputs.Contains(qualityItem))
+                            continue;
+
+                        // Collect suppliers that output this quality.
+                        var contributors = supplierPool
+                            .Where(n => n.ViewModel.Outputs.Contains(qualityItem))
+                            .ToList();
+                        if (contributors.Count == 0) continue;
+
+                        if (contributors.Count >= 2) {
+                            // Offset the midpoint slightly per quality so passthroughs don't stack.
+                            int qualityOffset = (allQualities.OrderBy(q => q.Level).ToList().IndexOf(quality)) * 40;
+                            Point midpoint = new Point(midBase.X, midBase.Y + qualityOffset);
+                            if (graphViewer.Grid.ShowGrid)
+                                midpoint = graphViewer.Grid.AlignToGrid(midpoint);
+
+                            NodeId passthroughId = graphViewer.Session.Editor.CreatePassthroughNode(qualityItem, midpoint);
+                            if (graphViewer.Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController)
+                                ptController.SetDirection(SupplierElement.ViewModel.NodeDirection);
+                            foreach (BaseNodeElement supplier in contributors)
+                                graphViewer.Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, qualityItem);
+                            graphViewer.Session.Editor.CreateLink(passthroughId, consumerId, qualityItem);
+                        } else {
+                            graphViewer.Session.Editor.CreateLink(contributors[0].ViewModel.Id, consumerId, qualityItem);
+                        }
+                    }
+
+                    graphViewer.Graph.UpdateNodeValues();
+                    graphViewer.UpdateGraphBounds();
+                    graphViewer.Invalidate();
+                    graphViewer.DisposeLinkDrag();
+                    return;
+                }
+
                 // Feature B output: multiple selected suppliers → shared passthrough → consumer.
                 bool featureBApplied = false;
                 if (StartConnectionType == LinkType.Output && graphViewer.SelectedNodes.Count > 1
@@ -167,39 +265,6 @@ namespace Foreman.ProductionGraphView.Elements {
 
                 if (!featureBApplied) {
                     graphViewer.Session.Editor.CreateLink(SupplierElement.ViewModel.Id, ConsumerElement.ViewModel.Id, this.Item);
-
-                    // Feature A: shift + output drag to an existing recipe consumer node.
-                    // For every sibling quality output on the supplier, find an existing sibling recipe node and wire it.
-                    if (ShiftQualityExpand && StartConnectionType == LinkType.Output
-                        && ConsumerElement.ViewModel is IRecipeNodeViewModel consumerRecipeVm
-                        && consumerRecipeVm.BaseRecipe.Recipe is IRecipe consumerRecipeDef
-                        && this.Item is { Item: IItem draggedItem, Quality: IQuality draggedQuality }) {
-                        var siblingSupplierOutputs = SupplierElement.ViewModel.Outputs
-                            .Where(o => o.Item == draggedItem && o.Quality != null && o.Quality != draggedQuality)
-                            .OrderBy(o => o.Quality!.Level)
-                            .ToList();
-
-                        var existingRecipeNodesByQuality = new Dictionary<IQuality, NodeId>();
-                        foreach (INodeViewModel node in graphViewer.Session.View.Nodes) {
-                            if (node is IRecipeNodeViewModel rvm
-                                && rvm.BaseRecipe.Recipe == consumerRecipeDef
-                                && rvm.BaseRecipe.Quality is IQuality rq
-                                && rq != consumerRecipeVm.BaseRecipe.Quality)
-                                existingRecipeNodesByQuality.TryAdd(rq, node.Id);
-                        }
-
-                        foreach (ItemQualityPair siblingOutput in siblingSupplierOutputs) {
-                            if (siblingOutput.Quality is not IQuality siblingQuality)
-                                continue;
-                            if (!existingRecipeNodesByQuality.TryGetValue(siblingQuality, out NodeId siblingConsumerId))
-                                continue;
-                            if (!graphViewer.Session.View.TryGetNode(siblingConsumerId, out INodeViewModel? siblingConsumerVm) || siblingConsumerVm is null)
-                                continue;
-                            if (!siblingConsumerVm.Inputs.Contains(siblingOutput))
-                                continue;
-                            graphViewer.Session.Editor.CreateLink(SupplierElement.ViewModel.Id, siblingConsumerId, siblingOutput);
-                        }
-                    }
                 }
 
                 graphViewer.Graph.UpdateNodeValues();
