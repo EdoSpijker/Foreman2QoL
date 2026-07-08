@@ -93,7 +93,7 @@ namespace Foreman.ProductionGraphView.Elements {
                 //info text
                 if (RecipeViewModel.GetQualityMultiplier() > 0) {
                     graphics.DrawString("Speed:\nProd:\nPower:\nQuality:", infoFont, textBrush, trans.X + Width + 2, trans.Y);
-                    graphics.DrawString(string.Format(DisplayCulture.Format, "{0:+0%; -0%; 0%}\n{1:+0%; -0%; 0%}\n{2:+0%; -0%; 0%}\n{3:+0%; -0%; 0%}", (RecipeViewModel.GetSpeedMultiplier() - 1), (RecipeViewModel.GetProductivityMultiplier() - 1), (RecipeViewModel.GetConsumptionMultiplier() - 1), RecipeViewModel.GetQualityMultiplier()), infoFont, textBrush, trans.X + Width + 26, trans.Y);
+                    graphics.DrawString(string.Format(DisplayCulture.Format, "{0:+0%; -0%; 0%}\n{1:+0%; -0%; 0%}\n{2:+0%; -0%; 0%}\n{3:+0.00%; -0.00%; 0.00%}", (RecipeViewModel.GetSpeedMultiplier() - 1), (RecipeViewModel.GetProductivityMultiplier() - 1), (RecipeViewModel.GetConsumptionMultiplier() - 1), RecipeViewModel.GetEffectiveQualityChance()), infoFont, textBrush, trans.X + Width + 26, trans.Y);
                 } else {
                     graphics.DrawString("Speed:\nProd:\nPower:", infoFont, textBrush, trans.X + Width + 2, trans.Y);
                     graphics.DrawString(string.Format(DisplayCulture.Format, "{0:+0%; -0%; 0%}\n{1:+0%; -0%; 0%}\n{2:+0%; -0%; 0%}", (RecipeViewModel.GetSpeedMultiplier() - 1), (RecipeViewModel.GetProductivityMultiplier() - 1), (RecipeViewModel.GetConsumptionMultiplier() - 1)), infoFont, textBrush, trans.X + Width + 26, trans.Y);

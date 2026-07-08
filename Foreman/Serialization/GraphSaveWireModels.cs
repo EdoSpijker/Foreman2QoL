@@ -11,7 +11,15 @@ namespace Foreman.Serialization {
         public bool Solver_PullOutputNodes { get; set; }
         public double Solver_PullOutputNodesPower { get; set; }
         public double Solver_LowPriorityPower { get; set; }
-        public uint MaxQualitySteps { get; set; }
+        // Current name written to new save files.
+        public uint MaxQualityUnlocked { get; set; }
+        // Backward-compat: old save files stored this as "MaxQualitySteps" (a step count).
+        // When present it overwrites MaxQualityUnlocked so existing saves load correctly.
+        [JsonPropertyName("MaxQualitySteps")]
+        public uint? LegacyMaxQualitySteps {
+            get => null; // never written
+            set { if (value is uint v && v > 0) MaxQualityUnlocked = v; }
+        }
         public string? DefaultQuality { get; set; }
         public List<string>? IncludedItems { get; set; }
         public List<RecipeShortWire>? IncludedRecipes { get; set; }

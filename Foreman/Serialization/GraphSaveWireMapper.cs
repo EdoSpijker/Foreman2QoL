@@ -16,7 +16,7 @@ namespace Foreman.Serialization {
             Solver_PullOutputNodes = document.Solver?.PullOutputNodes ?? false,
             Solver_PullOutputNodesPower = document.Solver?.PullOutputNodesPower ?? 1,
             Solver_LowPriorityPower = document.Solver?.LowPriorityPower ?? 2,
-            MaxQualitySteps = document.Solver?.MaxQualitySteps ?? 0,
+            MaxQualityUnlocked = document.Solver?.MaxQualityUnlocked ?? 0,
             DefaultQuality = document.Solver?.DefaultQualityName ?? "normal",
             IncludedItems = [.. document.IncludedItems],
             IncludedRecipes = [.. document.IncludedRecipes.Select(FromRecipeShort)],
@@ -164,7 +164,7 @@ namespace Foreman.Serialization {
             PullOutputNodes = wire.Solver_PullOutputNodes,
             PullOutputNodesPower = wire.Solver_PullOutputNodesPower,
             LowPriorityPower = wire.Solver_LowPriorityPower,
-            MaxQualitySteps = wire.MaxQualitySteps,
+            MaxQualityUnlocked = wire.MaxQualityUnlocked,
             DefaultQualityName = wire.DefaultQuality ?? "normal"
         };
 

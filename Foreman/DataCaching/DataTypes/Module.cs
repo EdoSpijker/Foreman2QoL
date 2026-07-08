@@ -47,7 +47,7 @@ namespace Foreman.DataCaching.DataTypes {
         public double GetProductivityBonus(int qualityLevel = 0) { return ProductivityBonus <= 0 || qualityLevel == 0 ? ProductivityBonus : Math.Truncate(ProductivityBonus * (1 + (qualityLevel * 0.3)) * 100) / 100; }
         public double GetConsumptionBonus(int qualityLevel = 0) { return ConsumptionBonus >= 0 || qualityLevel == 0 ? ConsumptionBonus : Math.Truncate(ConsumptionBonus * (1 + (qualityLevel * 0.3)) * 100) / 100; }
         public double GetPolutionBonus(int qualityLevel = 0) { return PollutionBonus >= 0 || qualityLevel == 0 ? PollutionBonus : Math.Truncate(PollutionBonus * (1 + (qualityLevel * 0.3)) * 100) / 100; }
-        public double GetQualityBonus(int qualityLevel = 0) { return QualityBonus <= 0 || qualityLevel == 0 ? QualityBonus : Math.Truncate(QualityBonus * (1 + (qualityLevel * 0.3)) * 100) / 100; }
+        public double GetQualityBonus(int qualityLevel = 0) { return QualityBonus <= 0 || qualityLevel == 0 ? QualityBonus : QualityBonus * (1 + (qualityLevel * 0.3)); }
 
         public double SpeedBonus { get; internal set; }
         public double ProductivityBonus { get; internal set; }

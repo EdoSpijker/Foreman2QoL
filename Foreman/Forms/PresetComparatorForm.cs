@@ -493,7 +493,7 @@ namespace Foreman {
                         string.Format(DisplayCulture.Format, "   Speed bonus:        {0}\n", module.GetSpeedBonus().ToString("%0", DisplayCulture.Format)) +
                         string.Format(DisplayCulture.Format, "   Efficiency bonus:   {0}\n", (-module.GetConsumptionBonus()).ToString("%0", DisplayCulture.Format)) +
                         string.Format(DisplayCulture.Format, "   Pollution bonus:    {0}", module.GetPolutionBonus().ToString("%0", DisplayCulture.Format)) +
-                        string.Format(DisplayCulture.Format, "   Quality bonus:      {0}", module.GetQualityBonus().ToString("%0", DisplayCulture.Format));
+                        string.Format(DisplayCulture.Format, "   Quality bonus:      {0}", module.GetQualityBonus().ToString("%0.00", DisplayCulture.Format));
                     string right = "";
                     if (compareTypeTT) {
                         var rmodule = rLVI?.Tag as IModule;
@@ -502,7 +502,7 @@ namespace Foreman {
                         string.Format(DisplayCulture.Format, "   Speed bonus:        {0}\n", rmodule?.GetSpeedBonus().ToString("%0", DisplayCulture.Format)) +
                         string.Format(DisplayCulture.Format, "   Efficiency bonus:   {0}\n", (-rmodule?.GetConsumptionBonus() ?? 0).ToString("%0", DisplayCulture.Format)) +
                         string.Format(DisplayCulture.Format, "   Pollution bonus:    {0}", rmodule?.GetPolutionBonus().ToString("%0", DisplayCulture.Format)) +
-                        string.Format(DisplayCulture.Format, "   Quality bonus:      {0}", rmodule?.GetQualityBonus().ToString("%0", DisplayCulture.Format));
+                        string.Format(DisplayCulture.Format, "   Quality bonus:      {0}", rmodule?.GetQualityBonus().ToString("%0.00", DisplayCulture.Format));
                     }
                     TextToolTip.SetText(left, right);
                     TextToolTip.Show(lv, location);

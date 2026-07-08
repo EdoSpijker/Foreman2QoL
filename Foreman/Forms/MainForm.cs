@@ -130,7 +130,7 @@ namespace Foreman {
             GraphViewer.Invalidate();
             GraphViewer.Focus();
 #if DEBUG
-            LoadGraph(Path.Combine(new string[] { Application.StartupPath, "Saved Graphs", "scrap testing.fjson" }));
+            //LoadGraph(Path.Combine(new string[] { Application.StartupPath, "Saved Graphs", "scrap testing.fjson" }));
 #endif
         }
 
@@ -363,7 +363,7 @@ namespace Foreman {
             };
             options.SelectedPreset = options.Presets?[0] ?? options.SelectedPreset;
 
-            options.QualitySteps = GraphViewer.Graph.MaxQualitySteps;
+            options.MaxQualityUnlocked = GraphViewer.Graph.MaxQualityUnlocked;
 
             options.LevelOfDetail = GraphViewer.LevelOfDetail;
             options.NodeCountForSimpleView = GraphViewer.NodeCountForSimpleView;
@@ -443,7 +443,7 @@ namespace Foreman {
             if (presetReloaded)
                 Text = string.Format(DisplayCulture.Format, DefaultAppName + " ({0}) - {1}", Properties.Settings.Default.CurrentPresetName, savefilePath ?? "Untitled");
 
-            GraphViewer.Graph.MaxQualitySteps = options.QualitySteps;
+            GraphViewer.Graph.MaxQualityUnlocked = options.MaxQualityUnlocked;
 
             GraphViewer.LevelOfDetail = options.LevelOfDetail;
             Properties.Settings.Default.LevelOfDetail = (int)options.LevelOfDetail;

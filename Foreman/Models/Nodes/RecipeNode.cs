@@ -124,8 +124,8 @@ namespace Foreman {
         private double extraProductivityBonus;
         public double ExtraProductivityBonus { get { return extraProductivityBonus; } set { if (extraProductivityBonus != value) { extraProductivityBonus = value; ioUpdateRequired = true; UpdateState(); OnNodeValuesChanged(); } } }
 
-        public uint MaxQualitySteps { get { return maxQualitySteps; } set { if (maxQualitySteps != value) { maxQualitySteps = value; ioUpdateRequired = true; } } } //if quality bonus > 0 then we will take this many extra quality steps for products
-        private uint maxQualitySteps;
+        public uint MaxQualityUnlocked { get { return maxQualityUnlocked; } set { if (maxQualityUnlocked != value) { maxQualityUnlocked = value; ioUpdateRequired = true; } } } //the maximum quality LEVEL that output items are allowed to reach
+        private uint maxQualityUnlocked;
 
         public override IEnumerable<ItemQualityPair> Inputs { get { if (ioUpdateRequired) { UpdateInputsAndOutputs(); } return inputList; } }
         private readonly Dictionary<ItemQualityPair, double> inputSet;
@@ -147,7 +147,7 @@ namespace Foreman {
             recipeQuality = recipe.Quality;
 
             LowPriority = false;
-            maxQualitySteps = graph.MaxQualitySteps;
+            maxQualityUnlocked = graph.MaxQualityUnlocked;
             ioUpdateRequired = false;
 
             BaseRecipe = recipe;
@@ -328,12 +328,14 @@ namespace Foreman {
                         outputSet.Add(fluidProduct, amount);
                     } else {
                         var currentProduct = new ItemQualityPair(item, recipeQuality);
-                        uint currentStep = 1;
                         outputList.Add(currentProduct);
                         outputSet.Add(currentProduct, amount);
                         double currentMultiplier = GetQualityMultiplier();
-                        while (currentStep < MaxQualitySteps && currentProduct.Quality is IQuality stepQuality && stepQuality.NextQuality is IQuality nextQuality) {
-                            currentStep++;
+                        // Only climb to qualities whose level is at most MaxQualityUnlocked, regardless of
+                        // what quality level the recipe itself starts at.
+                        while (currentProduct.Quality is IQuality stepQuality
+                            && stepQuality.NextQuality is IQuality nextQuality
+                            && nextQuality.Level <= MaxQualityUnlocked) {
                             ItemQualityPair lastProduct = currentProduct;
                             currentMultiplier *= stepQuality.NextProbability;
                             currentProduct = new ItemQualityPair(item, nextQuality);
@@ -460,6 +462,12 @@ namespace Foreman {
 
             return Math.Max(0.0f, multiplier);
         }
+
+        // The actual probability of a crafting output being upgraded to the next quality tier.
+        // Mirrors what UpdateInputsAndOutputs does on its first quality-chain step:
+        //   quality_module_bonus × recipeQuality.NextProbability
+        // e.g. one Quality Module 1 (bonus = 0.1) on a normal-quality recipe (NextProbability = 0.1) → 1 %.
+        public double GetEffectiveQualityChance() => GetQualityMultiplier() * recipeQuality.NextProbability;
 
         //------------------------------------------------------------------------ graph optimization functions
 

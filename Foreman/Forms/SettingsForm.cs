@@ -19,7 +19,7 @@ namespace Foreman {
             public List<Preset>? Presets { get; set; } = [];
             public Preset? SelectedPreset { get; set; }
             public bool RequireReload { get; set; }
-            public uint QualitySteps { get; set; }
+            public uint MaxQualityUnlocked { get; set; }
             public ProductionGraphViewer.LOD LevelOfDetail { get; set; }
             public int NodeCountForSimpleView { get; set; }
             public int IconsOnlyIconSize { get; set; }
@@ -63,6 +63,7 @@ namespace Foreman {
         private readonly List<ListViewItem> unfilteredModuleList;
         private readonly List<ListViewItem> unfilteredRecipeList;
         private readonly List<ListViewItem> unfilteredQualityList;
+        private readonly List<IQuality> qualityUnlockedOptions; // index matches QualityStepsInput combo
 
         private readonly List<ListViewItem> filteredAssemblerList;
         private readonly List<ListViewItem> filteredMinerList;
@@ -100,6 +101,7 @@ namespace Foreman {
             unfilteredModuleList = [];
             unfilteredRecipeList = [];
             unfilteredQualityList = [];
+            qualityUnlockedOptions = [];
 
             filteredAssemblerList = [];
             filteredMinerList = [];
@@ -121,7 +123,17 @@ namespace Foreman {
 
             //settings
 
-            QualityStepsInput.Value = Options.QualitySteps;
+            // Populate the Max Quality Unlocked combo with all enabled, non-missing qualities in level order.
+            foreach (IQuality quality in Options.DCache.Qualities.Values
+                         .Where(q => q.Enabled && !q.IsMissing)
+                         .OrderBy(q => q.Level)) {
+                qualityUnlockedOptions.Add(quality);
+                QualityStepsInput.Items.Add(quality.FriendlyName);
+            }
+            // Select the entry whose level matches the saved value (fall back to the highest if not found).
+            int targetLevel = (int)Options.MaxQualityUnlocked;
+            int selectIndex = qualityUnlockedOptions.FindLastIndex(q => q.Level <= targetLevel);
+            QualityStepsInput.SelectedIndex = selectIndex >= 0 ? selectIndex : qualityUnlockedOptions.Count - 1;
 
             DynamicLWCheckBox.Checked = Options.DynamicLinkWidth;
             NodeCountForSimpleViewInput.Value = Math.Min(NodeCountForSimpleViewInput.Maximum, Options.NodeCountForSimpleView);
@@ -437,7 +449,8 @@ namespace Foreman {
         }
 
         private void UpdateSettings() {
-            Options.QualitySteps = (uint)QualityStepsInput.Value;
+            if (QualityStepsInput.SelectedIndex >= 0 && QualityStepsInput.SelectedIndex < qualityUnlockedOptions.Count)
+                Options.MaxQualityUnlocked = (uint)qualityUnlockedOptions[QualityStepsInput.SelectedIndex].Level;
 
             Options.LevelOfDetail = LowLodRadioButton.Checked ? ProductionGraphViewer.LOD.Low : MediumLodRadioButton.Checked ? ProductionGraphViewer.LOD.Medium : ProductionGraphViewer.LOD.High;
             Options.NodeCountForSimpleView = (int)NodeCountForSimpleViewInput.Value;

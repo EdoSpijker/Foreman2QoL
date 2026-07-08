@@ -391,7 +391,7 @@ namespace Foreman {
             AssemblerSpeedPercentLabel.Text = nodeData.GetSpeedMultiplier().ToString("P0", DisplayCulture.Format);
             AssemblerProductivityPercentLabel.Text = nodeData.GetProductivityMultiplier().ToString("P0", DisplayCulture.Format);
             AssemblerPollutionPercentLabel.Text = nodeData.GetPollutionMultiplier().ToString("P0", DisplayCulture.Format);
-            AssemblerQualityPercentLabel.Text = nodeData.GetQualityMultiplier().ToString("P0", DisplayCulture.Format);
+            AssemblerQualityPercentLabel.Text = nodeData.GetEffectiveQualityChance().ToString("P2", DisplayCulture.Format);
 
             bool isAssembler = (nodeData.SelectedAssembler.Assembler.EntityType == EntityType.Assembler || nodeData.SelectedAssembler.Assembler.EntityType == EntityType.Miner || nodeData.SelectedAssembler.Assembler.EntityType == EntityType.OffshorePump);
             AssemblerSpeedTitleLabel.Visible = isAssembler;

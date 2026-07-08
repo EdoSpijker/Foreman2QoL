@@ -79,7 +79,7 @@ namespace Foreman.Graph {
 
     public interface IRecipeNodeViewModel : INodeViewModel {
         bool LowPriority { get; }
-        uint MaxQualitySteps { get; }
+        uint MaxQualityUnlocked { get; }
         RecipeQualityPair BaseRecipe { get; }
         AssemblerQualityPair SelectedAssembler { get; }
         IItem? Fuel { get; }
@@ -97,6 +97,7 @@ namespace Foreman.Graph {
         double GetProductivityMultiplier();
         double GetPollutionMultiplier();
         double GetQualityMultiplier();
+        double GetEffectiveQualityChance();
         double GetAssemblerSpeed();
         double GetTotalCrafts();
         double GetTotalAssemblerFuelConsumption();

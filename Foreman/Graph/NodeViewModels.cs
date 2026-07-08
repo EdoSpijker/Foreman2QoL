@@ -120,7 +120,7 @@ namespace Foreman.Graph {
 
         public override NodeType NodeType => NodeType.Recipe;
         public bool LowPriority => _recipeNode.LowPriority;
-        public uint MaxQualitySteps => _recipeNode.MaxQualitySteps;
+        public uint MaxQualityUnlocked => _recipeNode.MaxQualityUnlocked;
         public RecipeQualityPair BaseRecipe => _recipeNode.BaseRecipe;
         public AssemblerQualityPair SelectedAssembler => _recipeNode.SelectedAssembler;
         public IItem? Fuel => _recipeNode.Fuel;
@@ -138,6 +138,7 @@ namespace Foreman.Graph {
         public double GetProductivityMultiplier() => _recipeNode.GetProductivityBonus() + 1;
         public double GetPollutionMultiplier() => _recipeNode.GetPollutionMultiplier();
         public double GetQualityMultiplier() => _recipeNode.GetQualityMultiplier();
+        public double GetEffectiveQualityChance() => _recipeNode.GetEffectiveQualityChance();
         public double GetAssemblerSpeed() => _recipeNode.GetAssemblerSpeed();
         public double GetTotalCrafts() => _recipeNode.GetTotalCrafts();
         public double GetTotalAssemblerFuelConsumption() => _recipeNode.GetTotalAssemblerFuelConsumption();

@@ -174,7 +174,7 @@ namespace Foreman {
         public void StartLinkDrag(BaseNodeElement startNode, LinkType linkType, ItemQualityPair item) {
             draggedLinkElement?.Dispose();
             draggedLinkElement = new DraggedLinkElement(this, startNode, linkType, item);
-            if (linkType == LinkType.Output && (Control.ModifierKeys & Keys.Shift) == Keys.Shift)
+            if ((Control.ModifierKeys & Keys.Shift) == Keys.Shift)
                 draggedLinkElement.ShiftQualityExpand = true;
             MouseDownElement = draggedLinkElement;
         }
@@ -276,7 +276,70 @@ namespace Foreman {
                 switch (recipeRequestArgs.NodeType) {
                     case NodeType.Consumer:
                         newNodeId = Session.Editor.CreateConsumerNode(baseItem, newLocation);
-                        FinalizeNodePosition(newNodeId);
+
+                        // Suppress MultiSelectPassthrough when ShiftQualityExpand will own all wiring.
+                        bool willShiftExpandConsumer = shiftQualityExpand
+                            && nNodeType == NewNodeType.Consumer
+                            && originElement is BaseNodeElement
+                            && baseItem is { Item: not null, Quality: not null };
+                        FinalizeNodePosition(newNodeId, suppressMultiSelectPassthrough: willShiftExpandConsumer);
+
+                        // ShiftQualityExpand for new consumer node: create a QualitySibling consumer
+                        // for each item-quality group present across the supplier pool.
+                        if (shiftQualityExpand && nNodeType == NewNodeType.Consumer
+                            && originElement is BaseNodeElement qualityOriginElementC
+                            && baseItem is { Item: IItem baseItemItemC, Quality: IQuality baseItemQualityC }) {
+
+                            bool multiSelectC = selectedNodes.Count > 1 && selectedNodes.Contains(qualityOriginElementC);
+                            IEnumerable<BaseNodeElement> supplierPoolC = multiSelectC ? selectedNodes : (IEnumerable<BaseNodeElement>)[qualityOriginElementC];
+
+                            // Collect all item-quality groups present across the supplier pool.
+                            var itemQualitiesC = new HashSet<IQuality> { baseItemQualityC };
+                            foreach (BaseNodeElement node in supplierPoolC)
+                                foreach (ItemQualityPair output in node.ViewModel.Outputs)
+                                    if (output.Item == baseItemItemC && output.Quality is IQuality q)
+                                        itemQualitiesC.Add(q);
+
+                            // Track primary + all newly created sibling consumer NodeIds.
+                            var newQualitySiblingConsumerById = new Dictionary<IQuality, NodeId> { [baseItemQualityC] = newNodeId };
+                            foreach (IQuality siblingItemQuality in itemQualitiesC.Where(q => q != baseItemQualityC).OrderBy(q => q.Level)) {
+                                ItemQualityPair siblingItem = new ItemQualityPair(baseItemItemC, siblingItemQuality);
+                                NodeId siblingConsumerId = Session.Editor.CreateConsumerNode(siblingItem, newLocation);
+                                BaseNodeElement? siblingOrigin = supplierPoolC.FirstOrDefault(n => n.ViewModel.Outputs.Contains(siblingItem));
+                                FinalizeNodePosition(siblingConsumerId, siblingItem, siblingOrigin, suppressMultiSelectPassthrough: true);
+                                newQualitySiblingConsumerById[siblingItemQuality] = siblingConsumerId;
+                            }
+
+                            // Wire each quality to its consumer: passthrough if ≥2 contributors,
+                            // already wired by FinalizeNodePosition if 0 or 1.
+                            foreach (var (itemQuality, siblingConsumerId) in newQualitySiblingConsumerById) {
+                                ItemQualityPair linkItemC = new ItemQualityPair(baseItemItemC, itemQuality);
+                                var contributors = supplierPoolC.Where(n => n.ViewModel.Outputs.Contains(linkItemC)).ToList();
+                                if (contributors.Count < 2) continue;
+
+                                if (!NodeElementDictionary.TryGetValue(siblingConsumerId, out BaseNodeElement? consumerElement)) continue;
+
+                                var linksToRemove = Session.View.Links
+                                    .Where(l => l.ConsumerId == siblingConsumerId && l.Item == linkItemC)
+                                    .Select(l => l.Id)
+                                    .ToList();
+                                foreach (LinkId lid in linksToRemove) Session.Editor.DeleteLink(lid);
+
+                                int suppAvgX = contributors.Sum(n => n.Location.X) / contributors.Count;
+                                int suppAvgY = contributors.Sum(n => n.Location.Y) / contributors.Count;
+                                Point midpoint = new Point((suppAvgX + consumerElement.Location.X) / 2,
+                                                           (suppAvgY + consumerElement.Location.Y) / 2);
+                                if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
+
+                                NodeId passthroughId = Session.Editor.CreatePassthroughNode(linkItemC, midpoint);
+                                if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptControllerC)
+                                    ptControllerC.SetDirection(qualityOriginElementC.ViewModel.NodeDirection);
+
+                                foreach (BaseNodeElement supplier in contributors)
+                                    Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, linkItemC);
+                                Session.Editor.CreateLink(passthroughId, siblingConsumerId, linkItemC);
+                            }
+                        }
                         break;
                     case NodeType.Supplier:
                         newNodeId = Session.Editor.CreateSupplierNode(baseItem, newLocation);
@@ -392,9 +455,17 @@ namespace Foreman {
                                 controller.SetFuel(itemNN.FuelOrigin);
                             }
                         }
-                        FinalizeNodePosition(newNodeId);
+                        // Suppress MultiSelectPassthrough when ShiftQualityExpand will own all wiring.
+                        bool willShiftExpandRecipe = shiftQualityExpand
+                            && nNodeType == NewNodeType.Consumer
+                            && originElement is BaseNodeElement
+                            && baseItem is { Item: not null, Quality: not null }
+                            && recipeRequestArgs.Recipe is { Recipe: not null, Quality: not null };
+                        FinalizeNodePosition(newNodeId, suppressMultiSelectPassthrough: willShiftExpandRecipe);
 
-                        // Combined shift+output drag to new recipe node: per-quality-group wiring with optional passthrough.
+                        // Shift+output drag to new recipe node: create a QualitySibling consumer node for each
+                        // item-quality present across the supplier pool, then wire each supplier to its sibling.
+                        // For quality-less items (fluids), create a QualitySibling for every assembler quality.
                         if (shiftQualityExpand && nNodeType == NewNodeType.Consumer && originElement is BaseNodeElement qualityOriginElement
                             && baseItem is { Item: IItem baseItemItem, Quality: IQuality baseItemQuality }
                             && recipeRequestArgs.Recipe is { Recipe: IRecipe qualityRecipeDef, Quality: IQuality baseRecipeQuality }) {
@@ -402,78 +473,72 @@ namespace Foreman {
                             bool multiSelect = selectedNodes.Count > 1 && selectedNodes.Contains(qualityOriginElement);
                             IEnumerable<BaseNodeElement> supplierPool = multiSelect ? selectedNodes : (IEnumerable<BaseNodeElement>)[qualityOriginElement];
 
-                            // Collect all quality groups present across contributing suppliers.
-                            var allQualities = new HashSet<IQuality> { baseItemQuality };
+                            // Collect item-quality groups that the supplier pool can produce.
+                            var itemQualities = new HashSet<IQuality> { baseItemQuality };
                             foreach (BaseNodeElement node in supplierPool)
                                 foreach (ItemQualityPair output in node.ViewModel.Outputs)
                                     if (output.Item == baseItemItem && output.Quality is IQuality q)
-                                        allQualities.Add(q);
+                                        itemQualities.Add(q);
 
-                            // The dragged quality's recipe node (newNodeId) is already created; create nodes for sibling qualities.
-                            var qualityToConsumerId = new Dictionary<IQuality, NodeId> { [baseItemQuality] = newNodeId };
-                            foreach (IQuality siblingQuality in allQualities.Where(q => q != baseItemQuality).OrderBy(q => q.Level)) {
-                                NodeId siblingNodeId = Session.Editor.CreateRecipeNode(new RecipeQualityPair(qualityRecipeDef, siblingQuality), newLocation);
-                                FinalizeNodePosition(siblingNodeId, new ItemQualityPair(baseItemItem, siblingQuality));
-                                qualityToConsumerId[siblingQuality] = siblingNodeId;
+                            bool itemHasQualityVariants = itemQualities.Count > 1;
+                            var sortedItemQualities = itemQualities.OrderBy(q => q.Level).ToList();
+
+                            // Determine which assembler qualities we need QualitySibling nodes for.
+                            // • Quality items (plates etc.): one sibling per item-quality level, excluding the dragged one.
+                            // • Quality-less items (fluids): one sibling per available assembler quality, excluding the dragged one.
+                            IEnumerable<IQuality> siblingsToCreate = itemHasQualityVariants
+                                ? itemQualities.Where(q => q != baseItemQuality)
+                                : cache.Qualities.Values.Where(q => q != baseRecipeQuality);
+
+                            // Create a new QualitySibling consumer node for each additional quality.
+                            // Track assembler-quality → new NodeId so we can wire them below.
+                            // suppressMultiSelectPassthrough=true: the shift loop creates passthroughs for all
+                            // siblings below; we don't want FinalizeNodePosition to also insert one.
+                            var newQualitySiblingById = new Dictionary<IQuality, NodeId> { [baseRecipeQuality] = newNodeId };
+                            foreach (IQuality siblingAssemblerQuality in siblingsToCreate.OrderBy(q => q.Level)) {
+                                ItemQualityPair siblingItem = itemHasQualityVariants
+                                    ? new ItemQualityPair(baseItemItem, siblingAssemblerQuality)
+                                    : baseItem;
+                                NodeId siblingNodeId = Session.Editor.CreateRecipeNode(
+                                    new RecipeQualityPair(qualityRecipeDef, siblingAssemblerQuality), newLocation);
+                                BaseNodeElement? siblingOrigin = supplierPool
+                                    .FirstOrDefault(n => n.ViewModel.Outputs.Contains(siblingItem));
+                                FinalizeNodePosition(siblingNodeId, siblingItem, siblingOrigin, suppressMultiSelectPassthrough: true);
+                                newQualitySiblingById[siblingAssemblerQuality] = siblingNodeId;
                             }
 
-                            // Wire each quality group: passthrough if ≥2 contributors, direct if 1.
-                            // The dragged quality's direct link was already created inside FinalizeNodePosition, so skip it here.
-                            Point midBase = NodeElementDictionary.TryGetValue(newNodeId, out BaseNodeElement? primaryElement)
-                                ? new Point((qualityOriginElement.Location.X + primaryElement.Location.X) / 2,
-                                            (qualityOriginElement.Location.Y + primaryElement.Location.Y) / 2)
-                                : new Point(newLocation.X - 100, newLocation.Y);
-                            if (Grid.ShowGrid) midBase = Grid.AlignToGrid(midBase);
+                            // Wire each QualitySibling: if ≥2 suppliers contribute, use a passthrough;
+                            // if 0 or 1, FinalizeNodePosition already created the correct link (or none).
+                            foreach (var (siblingAssemblerQuality, siblingNodeId) in newQualitySiblingById) {
+                                ItemQualityPair linkItem = itemHasQualityVariants
+                                    ? new ItemQualityPair(baseItemItem, siblingAssemblerQuality)
+                                    : baseItem;
 
-                            var sortedQualities = allQualities.OrderBy(q => q.Level).ToList();
-                            foreach (IQuality quality in sortedQualities) {
-                                if (quality == baseItemQuality) continue; // already wired by FinalizeNodePosition
-                                ItemQualityPair qualityItem = new ItemQualityPair(baseItemItem, quality);
-                                if (!qualityToConsumerId.TryGetValue(quality, out NodeId consumerIdForQuality)) continue;
+                                var contributors = supplierPool.Where(n => n.ViewModel.Outputs.Contains(linkItem)).ToList();
+                                if (contributors.Count < 2) continue; // FinalizeNodePosition already created the correct link
 
-                                var contributors = supplierPool
-                                    .Where(n => n.ViewModel.Outputs.Contains(qualityItem))
+                                // ≥2 contributors: replace the direct link FinalizeNodePosition created with a passthrough.
+                                if (!NodeElementDictionary.TryGetValue(siblingNodeId, out BaseNodeElement? siblingElement)) continue;
+
+                                var linksToRemove = Session.View.Links
+                                    .Where(l => l.ConsumerId == siblingNodeId && l.Item == linkItem)
+                                    .Select(l => l.Id)
                                     .ToList();
-                                if (contributors.Count == 0) continue;
+                                foreach (LinkId lid in linksToRemove) Session.Editor.DeleteLink(lid);
 
-                                if (contributors.Count >= 2) {
-                                    int qualityOffset = sortedQualities.IndexOf(quality) * 40;
-                                    Point midpoint = new Point(midBase.X, midBase.Y + qualityOffset);
-                                    if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
+                                int suppAvgX = contributors.Sum(n => n.Location.X) / contributors.Count;
+                                int suppAvgY = contributors.Sum(n => n.Location.Y) / contributors.Count;
+                                Point midpoint = new Point((suppAvgX + siblingElement.Location.X) / 2,
+                                                           (suppAvgY + siblingElement.Location.Y) / 2);
+                                if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
 
-                                    NodeId passthroughId = Session.Editor.CreatePassthroughNode(qualityItem, midpoint);
-                                    if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController)
-                                        ptController.SetDirection(qualityOriginElement.ViewModel.NodeDirection);
-                                    foreach (BaseNodeElement supplier in contributors)
-                                        Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, qualityItem);
-                                    Session.Editor.CreateLink(passthroughId, consumerIdForQuality, qualityItem);
-                                } else {
-                                    Session.Editor.CreateLink(contributors[0].ViewModel.Id, consumerIdForQuality, qualityItem);
-                                }
-                            }
+                                NodeId passthroughId = Session.Editor.CreatePassthroughNode(linkItem, midpoint);
+                                if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController)
+                                    ptController.SetDirection(qualityOriginElement.ViewModel.NodeDirection);
 
-                            // For the dragged quality group, if multi-select and ≥2 contributors, replace the direct link
-                            // that FinalizeNodePosition already made with a passthrough.
-                            if (multiSelect) {
-                                var draggedContributors = supplierPool
-                                    .Where(n => n.ViewModel.Outputs.Contains(baseItem))
-                                    .ToList();
-                                if (draggedContributors.Count >= 2 && NodeElementDictionary.TryGetValue(newNodeId, out BaseNodeElement? newEl)) {
-                                    int qualityOffset = sortedQualities.IndexOf(baseItemQuality) * 40;
-                                    Point midpoint = new Point(midBase.X, midBase.Y + qualityOffset);
-                                    if (Grid.ShowGrid) midpoint = Grid.AlignToGrid(midpoint);
-
-                                    NodeId passthroughId = Session.Editor.CreatePassthroughNode(baseItem, midpoint);
-                                    if (Session.Editor.RequestNodeController(passthroughId) is PassthroughNodeController ptController2)
-                                        ptController2.SetDirection(qualityOriginElement.ViewModel.NodeDirection);
-                                    // Remove the existing single direct link (if it was created) by finding it.
-                                    var existingLink = Session.View.Links
-                                        .FirstOrDefault(l => l.SupplierId == qualityOriginElement.ViewModel.Id && l.ConsumerId == newNodeId && l.Item == baseItem);
-                                    if (existingLink is not null) Session.Editor.DeleteLink(existingLink.Id);
-                                    foreach (BaseNodeElement supplier in draggedContributors)
-                                        Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, baseItem);
-                                    Session.Editor.CreateLink(passthroughId, newNodeId, baseItem);
-                                }
+                                foreach (BaseNodeElement supplier in contributors)
+                                    Session.Editor.CreateLink(supplier.ViewModel.Id, passthroughId, linkItem);
+                                Session.Editor.CreateLink(passthroughId, siblingNodeId, linkItem);
                             }
                         }
                         break;
@@ -481,7 +546,8 @@ namespace Foreman {
             }
 
             //internal helper funtion: once a node has been created it will be placed where it needs to be and all intermediate states (ex: dragged item line) finalized
-            void FinalizeNodePosition(NodeId newNodeId, ItemQualityPair? linkItemOverride = null, BaseNodeElement? originElementOverride = null) {
+            // suppressMultiSelectPassthrough: when true, skips MultiSelectPassthrough creation (used when ShiftQualityExpand will create its own passthroughs).
+            void FinalizeNodePosition(NodeId newNodeId, ItemQualityPair? linkItemOverride = null, BaseNodeElement? originElementOverride = null, bool suppressMultiSelectPassthrough = false) {
                 //this is the offset to take into account multiple recipe additions (holding shift while selecting recipe). First node isnt shifted, all subsequent ones are 'attempted' to be spaced.
                 //should be updated once the node graphics are updated (so that the node size doesnt depend as much on the text)
                 BaseNodeElement newNodeElement = NodeElementDictionary[newNodeId];
@@ -510,8 +576,8 @@ namespace Foreman {
                 ItemQualityPair linkItem = linkItemOverride ?? baseItem;
                 BaseNodeElement? effectiveOrigin = originElementOverride ?? originElement;
 
-                // Feature B for new output nodes: multiple selected suppliers → shared passthrough → new consumer node.
-                if (nNodeType == NewNodeType.Consumer && effectiveOrigin is not null
+                // MultiSelectPassthrough for new output nodes: multiple selected suppliers → shared passthrough → new consumer node.
+                if (!suppressMultiSelectPassthrough && nNodeType == NewNodeType.Consumer && effectiveOrigin is not null
                     && selectedNodes.Count > 1 && selectedNodes.Contains(effectiveOrigin)
                     && originElementOverride is null) // only for the primary node, not quality siblings
                 {
@@ -541,8 +607,8 @@ namespace Foreman {
                     }
                 }
 
-                // Feature B for new input nodes: new supplier node → shared passthrough → multiple selected consumers.
-                if (nNodeType == NewNodeType.Supplier && effectiveOrigin is not null
+                // MultiSelectPassthrough for new input nodes: new supplier node → shared passthrough → multiple selected consumers.
+                if (!suppressMultiSelectPassthrough && nNodeType == NewNodeType.Supplier && effectiveOrigin is not null
                     && selectedNodes.Count > 1 && selectedNodes.Contains(effectiveOrigin)
                     && originElementOverride is null)
                 {
@@ -1280,7 +1346,7 @@ namespace Foreman {
 
             // Shift is reserved for quality-expand during link drags; don't apply axis lock then.
             if (draggedLinkElement == null) {
-                bool lockDragAxis = (Control.ModifierKeys & Keys.Shift) != 0;
+                bool lockDragAxis = false;//(Control.ModifierKeys & Keys.Shift) != 0;
                 if (Grid.LockDragToAxis != lockDragAxis) {
                     Grid.LockDragToAxis = lockDragAxis;
                     Grid.DragOrigin = Grid.AlignToGrid(MouseDownElement?.Location ?? new Point());
@@ -1533,7 +1599,7 @@ namespace Foreman {
                 if (DCache is DataCache primaryCache) {
                     LastAssemblerQuality = primaryCache.DefaultQuality; //QUALITY UPDATE
                     Graph.DefaultAssemblerQuality = primaryCache.DefaultQuality;
-                    Graph.MaxQualitySteps = 5; //DCache.QualityMaxChainLength;
+                    Graph.MaxQualityUnlocked = 5; //DCache.QualityMaxChainLength;
                 }
 
                 if (result == DialogResult.OK)

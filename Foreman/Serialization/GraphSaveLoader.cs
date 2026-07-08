@@ -85,7 +85,7 @@ namespace Foreman.Serialization {
             graph.PullOutputNodes = solver.PullOutputNodes;
             graph.PullOutputNodesPower = solver.PullOutputNodesPower;
             graph.LowPriorityPower = solver.LowPriorityPower;
-            graph.MaxQualitySteps = solver.MaxQualitySteps;
+            graph.MaxQualityUnlocked = solver.MaxQualityUnlocked;
             if (import.QualityLinks.TryGetValue(solver.DefaultQualityName, out IQuality? defaultQuality))
                 graph.DefaultAssemblerQuality = defaultQuality;
         }

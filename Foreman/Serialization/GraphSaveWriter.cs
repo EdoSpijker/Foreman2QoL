@@ -82,7 +82,7 @@ namespace Foreman.Serialization {
             PullOutputNodes = graph.PullOutputNodes,
             PullOutputNodesPower = graph.PullOutputNodesPower,
             LowPriorityPower = graph.LowPriorityPower,
-            MaxQualitySteps = graph.MaxQualitySteps,
+            MaxQualityUnlocked = graph.MaxQualityUnlocked,
             DefaultQualityName = graph.DefaultAssemblerQuality?.Name ?? "normal"
         };
 

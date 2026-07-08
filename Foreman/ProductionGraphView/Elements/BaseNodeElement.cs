@@ -1,5 +1,6 @@
 ﻿using Foreman.Controls;
 using Foreman.DataCaching;
+using Foreman.DataCaching.DataTypes;
 using Foreman.Graph;
 using Foreman.Models;
 using Foreman.Serialization;
@@ -269,174 +270,279 @@ namespace Foreman.ProductionGraphView.Elements {
         }
 
         protected virtual void MouseUpAction(Point graphPoint, MouseButtons button) {
-            if (button == MouseButtons.Left) {
-                graphViewer.EditNode(this);
-            } else if (button == MouseButtons.Right) {
-                RightClickMenu.Items.Add(new ToolStripMenuItem("Delete node", null,
+            if (button == MouseButtons.Left)
+                OnNodeLeftClick(graphPoint);
+            else if (button == MouseButtons.Right)
+                OnNodeRightClick(graphPoint);
+        }
+
+        protected virtual void OnNodeLeftClick(Point graphPoint) {
+            graphViewer.EditNode(this);
+        }
+
+        protected virtual void OnNodeRightClick(Point graphPoint) {
+            AddDeleteMenuItems();
+            AddFlipMenuItems();
+            AddSelectionMenuItems();
+            AddAutoConnectMenuItems();
+            AddRClickMenuOptions(graphViewer.SelectedNodes.Count == 0 || graphViewer.SelectedNodes.Contains(this));
+            AddRecycleLoopMenuItems();
+            AddKeyNodeMenuItems();
+            RightClickMenu.Show(graphViewer, graphViewer.GraphToScreen(graphPoint));
+        }
+
+        private void AddDeleteMenuItems() {
+            RightClickMenu.Items.Add(new ToolStripMenuItem("Delete node", null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    graphViewer.Session.Editor.DeleteNode(ViewModel.Id);
+                    graphViewer.Graph.UpdateNodeValues();
+                })));
+            if (graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains(this)) {
+                RightClickMenu.Items.Add(new ToolStripMenuItem("Delete selected nodes", null,
+                    new EventHandler((o, e) => {
+                        RightClickMenu.Close();
+                        graphViewer.TryDeleteSelectedNodes();
+                    })));
+            }
+        }
+
+        private void AddFlipMenuItems() {
+            RightClickMenu.Items.Add(new ToolStripSeparator());
+            RightClickMenu.Items.Add(new ToolStripMenuItem("Flip node", null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    graphViewer.Session.Editor.SetDirection(ViewModel.Id, ViewModel.NodeDirection == NodeDirection.Up ? NodeDirection.Down : NodeDirection.Up);
+                })));
+            if (graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains(this)) {
+                RightClickMenu.Items.Add(new ToolStripMenuItem("Flip selected nodes", null,
+                    new EventHandler((o, e) => {
+                        RightClickMenu.Close();
+                        graphViewer.FlipSelectedNodes();
+                    })));
+            }
+        }
+
+        private void AddSelectionMenuItems() {
+            if (graphViewer.SelectedNodes.Count > 0) {
+                RightClickMenu.Items.Add(new ToolStripSeparator());
+                RightClickMenu.Items.Add(new ToolStripMenuItem("Clear selection", null,
+                    new EventHandler((o, e) => {
+                        RightClickMenu.Close();
+                        graphViewer.ClearSelection();
+                    })));
+            }
+        }
+
+        private void AddAutoConnectMenuItems() {
+            var openInputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.InputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)));
+            var openOutputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.OutputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)));
+            var availableInputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.InputTabs.Select(t => t.Item)));
+            var availableOutputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.OutputTabs.Select(t => t.Item)));
+            bool matchedIO = openInputs.Intersect(availableOutputs).Any();
+            bool matchedOI = openOutputs.Intersect(availableInputs).Any();
+            if (!matchedIO && !matchedOI)
+                return;
+
+            RightClickMenu.Items.Add(new ToolStripSeparator());
+
+            if (matchedIO) {
+                RightClickMenu.Items.Add(new ToolStripMenuItem("Auto-connect disconnected inputs", null,
+                    new EventHandler((o, e) => {
+                        RightClickMenu.Close();
+
+                        var openInputNodes = new Dictionary<NodeId, List<ItemQualityPair>>();
+                        foreach (BaseNodeElement node in graphViewer.SelectedNodes.Where(n => n.InputTabs.Any(t => !t.Links.Any())))
+                            openInputNodes.Add(node.ViewModel.Id, [.. node.InputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)]);
+
+                        var availableOutputNodes = new Dictionary<ItemQualityPair, List<NodeId>>();
+                        foreach (BaseNodeElement element in graphViewer.SelectedNodes.Where(n => !openInputNodes.ContainsKey(n.ViewModel.Id))) {
+                            foreach (ItemQualityPair output in element.ViewModel.Outputs) {
+                                if (!availableOutputNodes.ContainsKey(output))
+                                    availableOutputNodes.Add(output, []);
+                                availableOutputNodes[output].Add(element.ViewModel.Id);
+                            }
+                        }
+
+                        foreach (KeyValuePair<NodeId, List<ItemQualityPair>> openInput in openInputNodes) {
+                            if (!graphViewer.Session.View.TryGetNode(openInput.Key, out INodeViewModel? consumerVm) || consumerVm is null)
+                                continue;
+                            foreach (ItemQualityPair requiredInput in openInput.Value) {
+                                if (!availableOutputNodes.TryGetValue(requiredInput, out List<NodeId>? suppliers))
+                                    continue;
+                                NodeId supplierId = suppliers
+                                    .OrderBy(id => {
+                                        return !graphViewer.Session.View.TryGetNode(id, out INodeViewModel? supplierVm) || supplierVm is null
+                                            ? int.MaxValue
+                                            : Math.Abs(consumerVm.Location.X - supplierVm.Location.X) + Math.Abs(consumerVm.Location.Y - supplierVm.Location.Y);
+                                    })
+                                    .First();
+                                if (supplierId.IsValid)
+                                    graphViewer.Session.Editor.CreateLink(supplierId, openInput.Key, requiredInput);
+                            }
+                        }
+
+                        graphViewer.Graph.UpdateNodeValues();
+                    })));
+            }
+
+            if (matchedOI) {
+                RightClickMenu.Items.Add(new ToolStripMenuItem("Auto-connect disconnected outputs", null,
+                    new EventHandler((o, e) => {
+                        RightClickMenu.Close();
+
+                        var openOutputNodes = new Dictionary<NodeId, List<ItemQualityPair>>();
+                        foreach (BaseNodeElement node in graphViewer.SelectedNodes.Where(n => n.OutputTabs.Any(t => !t.Links.Any())))
+                            openOutputNodes.Add(node.ViewModel.Id, [.. node.OutputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)]);
+
+                        var availableInputNodes = new Dictionary<ItemQualityPair, List<NodeId>>();
+                        foreach (BaseNodeElement element in graphViewer.SelectedNodes.Where(n => !openOutputNodes.ContainsKey(n.ViewModel.Id))) {
+                            foreach (ItemQualityPair input in element.ViewModel.Inputs) {
+                                if (!availableInputNodes.ContainsKey(input))
+                                    availableInputNodes.Add(input, []);
+                                availableInputNodes[input].Add(element.ViewModel.Id);
+                            }
+                        }
+
+                        foreach (KeyValuePair<NodeId, List<ItemQualityPair>> openOutput in openOutputNodes) {
+                            if (!graphViewer.Session.View.TryGetNode(openOutput.Key, out INodeViewModel? supplierVm) || supplierVm is null)
+                                continue;
+                            foreach (ItemQualityPair requiredOutput in openOutput.Value) {
+                                if (!availableInputNodes.TryGetValue(requiredOutput, out List<NodeId>? consumers))
+                                    continue;
+                                NodeId consumerId = consumers
+                                    .OrderBy(id => {
+                                        return !graphViewer.Session.View.TryGetNode(id, out INodeViewModel? consumerVm) || consumerVm is null
+                                            ? int.MaxValue
+                                            : Math.Abs(supplierVm.Location.X - consumerVm.Location.X) + Math.Abs(supplierVm.Location.Y - consumerVm.Location.Y);
+                                    })
+                                    .First();
+                                if (consumerId.IsValid)
+                                    graphViewer.Session.Editor.CreateLink(openOutput.Key, consumerId, requiredOutput);
+                            }
+                        }
+
+                        graphViewer.Graph.UpdateNodeValues();
+                    })));
+            }
+        }
+
+        private void AddRecycleLoopMenuItems() {
+            if (graphViewer.DCache is not DataCache cache)
+                return;
+
+            // Collect all output tabs that have a recycling recipe, whether or not they already have links.
+            // When links exist the recycler only handles the overproduced surplus automatically.
+            var eligibleTabs = OutputTabs
+                .Where(t => t.Item.Item is IItem item
+                         && RecycleLoopBuilder.FindRecyclingRecipe(item, cache) is not null)
+                .ToList();
+
+            if (eligibleTabs.Count == 0)
+                return;
+
+            RightClickMenu.Items.Add(new ToolStripSeparator());
+
+            if (eligibleTabs.Count == 1) {
+                // Single eligible output — flat menu item.
+                ItemTabElement tab = eligibleTabs[0];
+                RightClickMenu.Items.Add(new ToolStripMenuItem(
+                    $"Compute recycle loop to destroy ({tab.Item.FriendlyName})", null,
+                    new EventHandler((o, e) => { RightClickMenu.Close(); tab.BuildRecycleLoop(cache); })));
+                return;
+            }
+
+            // Group tabs by base IItem so quality siblings collapse into one sub-menu each.
+            var byItem = eligibleTabs
+                .GroupBy(t => t.Item.Item)
+                .ToList();
+
+            var parent = new ToolStripMenuItem("Compute recycle loop to destroy");
+
+            foreach (IGrouping<IItem?, ItemTabElement> group in byItem) {
+                List<ItemTabElement> groupTabs = group.ToList();
+
+                if (groupTabs.Count == 1) {
+                    // Only one quality for this item — direct entry, label includes quality if non-default.
+                    ItemTabElement tab = groupTabs[0];
+                    parent.DropDownItems.Add(new ToolStripMenuItem(
+                        tab.Item.FriendlyName ?? tab.Item.ToString(), null,
+                        new EventHandler((o, e) => { RightClickMenu.Close(); tab.BuildRecycleLoop(cache); })));
+                } else {
+                    // Multiple qualities for the same item — one sub-menu per item.
+                    string itemName = group.Key?.FriendlyName ?? group.Key?.Name ?? "Unknown";
+                    var itemMenu = new ToolStripMenuItem(itemName);
+                    foreach (ItemTabElement tab in groupTabs) {
+                        ItemTabElement capturedTab = tab;
+                        string qualityLabel = capturedTab.Item.Quality?.FriendlyName ?? capturedTab.Item.FriendlyName ?? capturedTab.Item.ToString();
+                        itemMenu.DropDownItems.Add(new ToolStripMenuItem(qualityLabel, null,
+                            new EventHandler((o, e) => { RightClickMenu.Close(); capturedTab.BuildRecycleLoop(cache); })));
+                    }
+                    itemMenu.DropDownItems.Add(new ToolStripSeparator());
+                    itemMenu.DropDownItems.Add(new ToolStripMenuItem($"All {itemName} qualities", null,
                         new EventHandler((o, e) => {
                             RightClickMenu.Close();
-                            graphViewer.Session.Editor.DeleteNode(ViewModel.Id);
+                            for (int row = 0; row < groupTabs.Count; row++)
+                                groupTabs[row].BuildRecycleLoopNodesOnly(cache, row);
                             graphViewer.Graph.UpdateNodeValues();
+                            graphViewer.Graph.UpdateNodeStates(false);
+                            graphViewer.UpdateGraphBounds();
+                            graphViewer.Invalidate();
                         })));
-                if (graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains(this)) {
-                    RightClickMenu.Items.Add(new ToolStripMenuItem("Delete selected nodes", null,
-                        new EventHandler((o, e) => {
-                            RightClickMenu.Close();
-                            graphViewer.TryDeleteSelectedNodes();
-                        })));
+                    parent.DropDownItems.Add(itemMenu);
                 }
+            }
 
-                RightClickMenu.Items.Add(new ToolStripSeparator());
-
-                RightClickMenu.Items.Add(new ToolStripMenuItem("Flip node", null,
+            // "All" shortcut when there are multiple base items or it is otherwise useful.
+            if (byItem.Count > 1) {
+                parent.DropDownItems.Add(new ToolStripSeparator());
+                parent.DropDownItems.Add(new ToolStripMenuItem("All open outputs", null,
                     new EventHandler((o, e) => {
                         RightClickMenu.Close();
-                        graphViewer.Session.Editor.SetDirection(ViewModel.Id, ViewModel.NodeDirection == NodeDirection.Up ? NodeDirection.Down : NodeDirection.Up);
+                        for (int row = 0; row < eligibleTabs.Count; row++)
+                            eligibleTabs[row].BuildRecycleLoopNodesOnly(cache, row);
+                        graphViewer.Graph.UpdateNodeValues();
+                        graphViewer.Graph.UpdateNodeStates(false);
+                        graphViewer.UpdateGraphBounds();
+                        graphViewer.Invalidate();
                     })));
-                if (graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains(this)) {
-                    RightClickMenu.Items.Add(new ToolStripMenuItem("Flip selected nodes", null,
-                        new EventHandler((o, e) => {
-                            RightClickMenu.Close();
-                            graphViewer.FlipSelectedNodes();
-                        })));
-                }
+            }
 
-                if (graphViewer.SelectedNodes.Count > 0) {
-                    RightClickMenu.Items.Add(new ToolStripSeparator());
-                    RightClickMenu.Items.Add(new ToolStripMenuItem("Clear selection", null,
-                        new EventHandler((o, e) => {
-                            RightClickMenu.Close();
-                            graphViewer.ClearSelection();
-                        })));
-                }
+            RightClickMenu.Items.Add(parent);
+        }
 
-                var openInputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.InputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)));
-                var openOutputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.OutputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)));
-                var availableInputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.InputTabs.Select(t => t.Item)));
-                var availableOutputs = new HashSet<ItemQualityPair>(graphViewer.SelectedNodes.SelectMany(n => n.OutputTabs.Select(t => t.Item)));
-                bool matchedIO = openInputs.Intersect(availableOutputs).Any();
-                bool matchedOI = openOutputs.Intersect(availableInputs).Any();
-                if (matchedIO || matchedOI) {
-                    RightClickMenu.Items.Add(new ToolStripSeparator());
+        private void AddKeyNodeMenuItems() {
+            RightClickMenu.Items.Add(new ToolStripSeparator());
+            RightClickMenu.Items.Add(new ToolStripMenuItem("Copy key node status", null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    Clipboard.SetText(GraphSaveCodec.WriteKeyNodeClipboardToString(
+                        ViewModel.KeyNode, ViewModel.KeyNodeTitle,
+                        writeIndented: false));
+                })));
 
-                    if (matchedIO) {
-                        RightClickMenu.Items.Add(new ToolStripMenuItem("Auto-connect disconnected inputs", null,
+            if (graphViewer.SelectedNodes.Count == 0 || graphViewer.SelectedNodes.Contains(this)) {
+                try {
+                    if (GraphSaveCodec.ReadKeyNodeClipboard(Clipboard.GetText()) is KeyNodeClipboardSaveData keyNodeStatus) {
+                        RightClickMenu.Items.Add(new ToolStripMenuItem("Paste key node status", null,
                             new EventHandler((o, e) => {
                                 RightClickMenu.Close();
-
-                                var openInputNodes = new Dictionary<NodeId, List<ItemQualityPair>>();
-                                foreach (BaseNodeElement node in graphViewer.SelectedNodes.Where(n => n.InputTabs.Any(t => !t.Links.Any())))
-                                    openInputNodes.Add(node.ViewModel.Id, [.. node.InputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)]);
-
-                                var availableOutputNodes = new Dictionary<ItemQualityPair, List<NodeId>>();
-                                foreach (BaseNodeElement element in graphViewer.SelectedNodes.Where(n => !openInputNodes.ContainsKey(n.ViewModel.Id))) {
-                                    foreach (ItemQualityPair output in element.ViewModel.Outputs) {
-                                        if (!availableOutputNodes.ContainsKey(output))
-                                            availableOutputNodes.Add(output, []);
-                                        availableOutputNodes[output].Add(element.ViewModel.Id);
+                                if (graphViewer.SelectedNodes.Count == 0) {
+                                    if (graphViewer.Session.Editor.RequestNodeController(ViewModel.Id) is BaseNodeController controller) {
+                                        controller.SetKeyNode(keyNodeStatus.KeyNode);
+                                        controller.SetKeyNodeTitle(keyNodeStatus.Title);
                                     }
-                                }
-
-                                foreach (KeyValuePair<NodeId, List<ItemQualityPair>> openInput in openInputNodes) {
-                                    if (!graphViewer.Session.View.TryGetNode(openInput.Key, out INodeViewModel? consumerVm) || consumerVm is null)
-                                        continue;
-                                    foreach (ItemQualityPair requiredInput in openInput.Value) {
-                                        if (!availableOutputNodes.TryGetValue(requiredInput, out List<NodeId>? suppliers))
-                                            continue;
-                                        NodeId supplierId = suppliers
-                                            .OrderBy(id => {
-                                                return !graphViewer.Session.View.TryGetNode(id, out INodeViewModel? supplierVm) || supplierVm is null
-                                                    ? int.MaxValue
-                                                    : Math.Abs(consumerVm.Location.X - supplierVm.Location.X) + Math.Abs(consumerVm.Location.Y - supplierVm.Location.Y);
-                                            })
-                                            .First();
-                                        if (supplierId.IsValid)
-                                            graphViewer.Session.Editor.CreateLink(supplierId, openInput.Key, requiredInput);
-                                    }
-                                }
-
-                                graphViewer.Graph.UpdateNodeValues();
-                            })));
-                    }
-                    if (matchedOI) {
-                        RightClickMenu.Items.Add(new ToolStripMenuItem("Auto-connect disconnected outputs", null,
-                            new EventHandler((o, e) => {
-                                RightClickMenu.Close();
-
-                                var openOutputNodes = new Dictionary<NodeId, List<ItemQualityPair>>();
-                                foreach (BaseNodeElement node in graphViewer.SelectedNodes.Where(n => n.OutputTabs.Any(t => !t.Links.Any())))
-                                    openOutputNodes.Add(node.ViewModel.Id, [.. node.OutputTabs.Where(t => !t.Links.Any()).Select(t => t.Item)]);
-
-                                var availableInputNodes = new Dictionary<ItemQualityPair, List<NodeId>>();
-                                foreach (BaseNodeElement element in graphViewer.SelectedNodes.Where(n => !openOutputNodes.ContainsKey(n.ViewModel.Id))) {
-                                    foreach (ItemQualityPair input in element.ViewModel.Inputs) {
-                                        if (!availableInputNodes.ContainsKey(input))
-                                            availableInputNodes.Add(input, []);
-                                        availableInputNodes[input].Add(element.ViewModel.Id);
-                                    }
-                                }
-
-                                foreach (KeyValuePair<NodeId, List<ItemQualityPair>> openOutput in openOutputNodes) {
-                                    if (!graphViewer.Session.View.TryGetNode(openOutput.Key, out INodeViewModel? supplierVm) || supplierVm is null)
-                                        continue;
-                                    foreach (ItemQualityPair requiredOutput in openOutput.Value) {
-                                        if (!availableInputNodes.TryGetValue(requiredOutput, out List<NodeId>? consumers))
-                                            continue;
-                                        NodeId consumerId = consumers
-                                            .OrderBy(id => {
-                                                return !graphViewer.Session.View.TryGetNode(id, out INodeViewModel? consumerVm) || consumerVm is null
-                                                    ? int.MaxValue
-                                                    : Math.Abs(supplierVm.Location.X - consumerVm.Location.X) + Math.Abs(supplierVm.Location.Y - consumerVm.Location.Y);
-                                            })
-                                            .First();
-                                        if (consumerId.IsValid)
-                                            graphViewer.Session.Editor.CreateLink(openOutput.Key, consumerId, requiredOutput);
-                                    }
-                                }
-
-                                graphViewer.Graph.UpdateNodeValues();
-                            })));
-                    }
-                }
-
-                AddRClickMenuOptions(graphViewer.SelectedNodes.Count == 0 || graphViewer.SelectedNodes.Contains(this));
-
-                RightClickMenu.Items.Add(new ToolStripSeparator());
-                RightClickMenu.Items.Add(new ToolStripMenuItem("Copy key node status", null,
-                    new EventHandler((o, e) => {
-                        RightClickMenu.Close();
-                        Clipboard.SetText(GraphSaveCodec.WriteKeyNodeClipboardToString(
-                            ViewModel.KeyNode, ViewModel.KeyNodeTitle,
-                            writeIndented: false));
-
-                    })));
-
-                if (graphViewer.SelectedNodes.Count == 0 || graphViewer.SelectedNodes.Contains(this)) {
-                    try {
-                        if (GraphSaveCodec.ReadKeyNodeClipboard(Clipboard.GetText()) is KeyNodeClipboardSaveData keyNodeStatus) {
-                            RightClickMenu.Items.Add(new ToolStripMenuItem("Paste key node status", null,
-                                new EventHandler((o, e) => {
-                                    RightClickMenu.Close();
-                                    if (graphViewer.SelectedNodes.Count == 0) {
-                                        if (graphViewer.Session.Editor.RequestNodeController(ViewModel.Id) is BaseNodeController controller) {
+                                } else if (graphViewer.SelectedNodes.Contains(this)) {
+                                    foreach (BaseNodeElement node in graphViewer.SelectedNodes) {
+                                        if (graphViewer.Session.Editor.RequestNodeController(node.ViewModel.Id) is BaseNodeController controller) {
                                             controller.SetKeyNode(keyNodeStatus.KeyNode);
                                             controller.SetKeyNodeTitle(keyNodeStatus.Title);
                                         }
-                                    } else if (graphViewer.SelectedNodes.Contains(this)) {
-                                        foreach (BaseNodeElement node in graphViewer.SelectedNodes) {
-                                            if (graphViewer.Session.Editor.RequestNodeController(node.ViewModel.Id) is BaseNodeController controller) {
-                                                controller.SetKeyNode(keyNodeStatus.KeyNode);
-                                                controller.SetKeyNodeTitle(keyNodeStatus.Title);
-                                            }
-                                        }
                                     }
-                                })));
-                        }
-                    } catch (Exception ex) { ErrorLogging.LogException(ex, "Failed to apply clipboard node options"); }
-                }
-
-
-                RightClickMenu.Show(graphViewer, graphViewer.GraphToScreen(graphPoint));
+                                }
+                            })));
+                    }
+                } catch (Exception ex) { ErrorLogging.LogException(ex, "Failed to apply clipboard node options"); }
             }
         }
 

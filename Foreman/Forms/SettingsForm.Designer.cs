@@ -1,4 +1,4 @@
-using Foreman.Controls;
+﻿using Foreman.Controls;
 
 namespace Foreman
 {
@@ -89,7 +89,7 @@ namespace Foreman
             GraphOptionsTable = new System.Windows.Forms.TableLayoutPanel();
             graphOptionsGroupBox = new System.Windows.Forms.GroupBox();
             tableLayoutPanel3 = new System.Windows.Forms.TableLayoutPanel();
-            QualityStepsInput = new System.Windows.Forms.NumericUpDown();
+            QualityStepsInput = new System.Windows.Forms.ComboBox();
             label12 = new System.Windows.Forms.Label();
             advancedGroupBox = new System.Windows.Forms.GroupBox();
             AdvancedOptionsTable = new System.Windows.Forms.TableLayoutPanel();
@@ -162,7 +162,6 @@ namespace Foreman
             GraphOptionsTable.SuspendLayout();
             graphOptionsGroupBox.SuspendLayout();
             tableLayoutPanel3.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)QualityStepsInput).BeginInit();
             advancedGroupBox.SuspendLayout();
             AdvancedOptionsTable.SuspendLayout();
             defaultsGroupBox.SuspendLayout();
@@ -1003,14 +1002,12 @@ namespace Foreman
             // QualityStepsInput
             // 
             QualityStepsInput.Dock = System.Windows.Forms.DockStyle.Fill;
+            QualityStepsInput.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             QualityStepsInput.Location = new System.Drawing.Point(264, 5);
             QualityStepsInput.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
-            QualityStepsInput.Maximum = new decimal(new int[] { 20, 0, 0, 0 });
-            QualityStepsInput.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
             QualityStepsInput.Name = "QualityStepsInput";
             QualityStepsInput.Size = new System.Drawing.Size(131, 23);
             QualityStepsInput.TabIndex = 14;
-            QualityStepsInput.Value = new decimal(new int[] { 1, 0, 0, 0 });
             // 
             // label12
             // 
@@ -1021,7 +1018,7 @@ namespace Foreman
             label12.Name = "label12";
             label12.Size = new System.Drawing.Size(252, 23);
             label12.TabIndex = 13;
-            label12.Text = "Maximum Quality Steps";
+            label12.Text = "Max Quality Unlocked";
             label12.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
             // 
             // advancedGroupBox
@@ -1736,7 +1733,6 @@ namespace Foreman
             graphOptionsGroupBox.PerformLayout();
             tableLayoutPanel3.ResumeLayout(false);
             tableLayoutPanel3.PerformLayout();
-            ((System.ComponentModel.ISupportInitialize)QualityStepsInput).EndInit();
             advancedGroupBox.ResumeLayout(false);
             advancedGroupBox.PerformLayout();
             AdvancedOptionsTable.ResumeLayout(false);
@@ -1873,7 +1869,7 @@ namespace Foreman
         private System.Windows.Forms.ColumnHeader columnHeader7;
         private System.Windows.Forms.GroupBox graphOptionsGroupBox;
         private System.Windows.Forms.TableLayoutPanel tableLayoutPanel3;
-        private System.Windows.Forms.NumericUpDown QualityStepsInput;
+        private System.Windows.Forms.ComboBox QualityStepsInput;
         private System.Windows.Forms.Label label12;
         private System.Windows.Forms.CheckBox FlagDarkModeCheckBox;
     }

@@ -176,75 +176,92 @@ namespace Foreman {
         {
             long currentID = ++updateID;
 
-            await Task.Run(() => {
-                //if we are actually changing the filtered list, then update it (through the GetSubgroupList)
-                if (!scrollOnly) {
-                    filteredIRRowsList.Clear();
-                    int currentRow = 0;
-                    foreach (List<KeyValuePair<IDataObjectBase, Color>> sgList in GetSubgroupList().Where(n => n.Count > 0)) {
-                        filteredIRRowsList.Add(new KeyValuePair<IDataObjectBase, Color>[10]);
-                        int currentColumn = 0;
-                        foreach (KeyValuePair<IDataObjectBase, Color> kvp in sgList) {
-                            if (currentColumn == IRButtons.Count) {
-                                filteredIRRowsList.Add(new KeyValuePair<IDataObjectBase, Color>[10]);
-                                currentColumn = 0;
-                                currentRow++;
-                            }
-                            filteredIRRowsList[currentRow][currentColumn] = kvp;
-                            currentColumn++;
+            if (scrollOnly)
+            {
+                // No computation needed for a scroll – apply directly on the UI thread
+                // instead of flooding the message queue with individual BeginInvoke calls.
+                if (currentID != updateID)
+                    return;
+                CurrentRow = startRow;
+                IRScrollBar.Value = startRow;
+                ApplyButtonsFromFilteredList(startRow);
+                return;
+            }
+
+            // GetSubgroupList reads UI control state (TextBox, CheckBoxes) and must run on
+            // the UI thread, so call it here before switching to a background thread.
+            var subgroupList = GetSubgroupList();
+            if (currentID != updateID)
+                return;
+
+            // Layout computation is off-loaded to a background thread; build a local list
+            // to avoid mutating shared state from a non-UI thread.
+            var newRows = await Task.Run(() =>
+            {
+                var rows = new List<KeyValuePair<IDataObjectBase, Color>[]>();
+                int currentRow = 0;
+                foreach (List<KeyValuePair<IDataObjectBase, Color>> sgList in subgroupList.Where(n => n.Count > 0))
+                {
+                    rows.Add(new KeyValuePair<IDataObjectBase, Color>[ChooserIconGrid.ColumnCount]);
+                    int currentColumn = 0;
+                    foreach (KeyValuePair<IDataObjectBase, Color> kvp in sgList)
+                    {
+                        if (currentColumn == ChooserIconGrid.ColumnCount)
+                        {
+                            rows.Add(new KeyValuePair<IDataObjectBase, Color>[ChooserIconGrid.ColumnCount]);
+                            currentColumn = 0;
+                            currentRow++;
                         }
-                        currentRow++;
+                        rows[currentRow][currentColumn] = kvp;
+                        currentColumn++;
+                    }
+                    currentRow++;
+                }
+                return rows;
+            }).ConfigureAwait(true);
+
+            // await (without ConfigureAwait(false)) resumes on the UI synchronisation context.
+            if (currentID != updateID)
+                return;
+            filteredIRRowsList.Clear();
+            filteredIRRowsList.AddRange(newRows);
+            IRScrollBar.Maximum = Math.Max(0, filteredIRRowsList.Count - 1);
+            IRScrollBar.Enabled = IRScrollBar.Maximum >= IRScrollBar.LargeChange;
+            CurrentRow = startRow;
+            IRScrollBar.Value = startRow;
+            ApplyButtonsFromFilteredList(startRow);
+        }
+
+        private void ApplyButtonsFromFilteredList(int startRow)
+        {
+            for (int column = 0; column < ChooserIconGrid.ColumnCount; column++)
+            {
+                for (int row = 0; row < ChooserIconGrid.VisibleRowCount; row++)
+                {
+                    int index = row + startRow;
+                    IDataObjectBase? irObject = index < filteredIRRowsList.Count
+                        ? filteredIRRowsList[index][column].Key
+                        : null;
+                    NFButton b = IRButtons.ElementAt(column).ElementAt(row);
+                    if (irObject != null)
+                    {
+                        b.ForeColor = Color.Black;
+                        b.BackColor = filteredIRRowsList[index][column].Value;
+                        b.BackgroundImage = irObject.Icon;
+                        b.Tag = irObject;
+                        b.Enabled = true;
+                        IRButtonToolTip.SetToolTip(b, string.IsNullOrEmpty(irObject.FriendlyName) ? "-" : irObject.FriendlyName);
+                    }
+                    else
+                    {
+                        b.ForeColor = Color.Gray;
+                        b.BackColor = Color.DimGray;
+                        b.BackgroundImage = null;
+                        b.Tag = null;
+                        b.Enabled = false;
                     }
                 }
-
-                bool so = scrollOnly;
-                this.UIThread(delegate {
-                    if (currentID != updateID)
-                        return;
-
-                    if (!so) {
-                        IRScrollBar.Maximum = Math.Max(0, filteredIRRowsList.Count - 1);
-                        IRScrollBar.Enabled = IRScrollBar.Maximum >= IRScrollBar.LargeChange;
-                    }
-                    CurrentRow = startRow;
-                    IRScrollBar.Value = startRow;
-
-                });
-
-                //update all the buttons to be based off of the filteredIRSet
-                for (int column = 0; column < IRButtons.Count; column++) {
-                    for (int row = 0; row < IRButtons.ElementAt(column).Count; row++) {
-                        if (currentID != updateID)
-                            return;
-
-                        int c = column;
-                        int r = row;
-                        this.UIThread(delegate {
-                            if (currentID != updateID)
-                                return;
-
-                            IDataObjectBase? irObject = (r + startRow < filteredIRRowsList.Count) ? filteredIRRowsList[r + startRow][c].Key : null;
-                            NFButton b = IRButtons.ElementAt(c).ElementAt(r);
-                            if (irObject != null) //full
-                            {
-
-                                b.ForeColor = Color.Black;
-                                b.BackColor = (r + startRow < filteredIRRowsList.Count) ? filteredIRRowsList[r + startRow][c].Value : Color.DimGray;
-                                b.BackgroundImage = irObject.Icon;
-                                b.Tag = irObject;
-                                b.Enabled = true;
-                                IRButtonToolTip.SetToolTip(b, string.IsNullOrEmpty(irObject.FriendlyName) ? "-" : irObject.FriendlyName);
-                            } else {
-                                b.ForeColor = Color.Gray;
-                                b.BackColor = Color.DimGray;
-                                b.BackgroundImage = null;
-                                b.Tag = null;
-                                b.Enabled = false;
-                            }
-                        });
-                    }
-                }
-            }).ConfigureAwait(false);
+            }
         }
 
         protected void SetSelectedGroup(IGroup? sGroup, bool causeUpdate = true) {

@@ -9,6 +9,8 @@ namespace Foreman.DataCaching.DataTypes {
         long RecipeID { get; }
         bool IsMissing { get; }
 
+        bool IsRecycling { get; }
+
         bool HasProductivityResearch { get; }
 
         bool AllowConsumptionBonus { get; }
@@ -106,6 +108,8 @@ namespace Foreman.DataCaching.DataTypes {
         internal List<string> CraftingCategoryKeysInternal => _craftingCategoryKeys;
 
         public bool IsMissing { get; private set; }
+
+        public bool IsRecycling => _craftingCategoryKeys.Count > 0 && _craftingCategoryKeys.All(k => k == "recycling");
 
         public bool AllowConsumptionBonus { get; internal set; }
         public bool AllowSpeedBonus { get; internal set; }

@@ -3,6 +3,7 @@ using Foreman.DataCaching;
 using Foreman.DataCaching.DataTypes;
 using Foreman.Graph;
 using Foreman.Models;
+using Foreman.Models.Nodes;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -151,22 +152,190 @@ namespace Foreman.ProductionGraphView.Elements {
 
         public override void MouseUp(Point graphPoint, MouseButtons button, bool wasDragged) {
             if (button == MouseButtons.Right) {
-                var connections = new List<LinkId>();
                 if (LinkType == LinkType.Input)
-                    connections.AddRange(NodeViewModel.InputLinks.Where(l => l.Item == Item).Select(l => l.Id));
-                else //if (LinkType == LinkType.Output)
-                    connections.AddRange(NodeViewModel.OutputLinks.Where(l => l.Item == Item).Select(l => l.Id));
-
-                RightClickMenu.Items.Add(new ToolStripMenuItem("Delete connections", null,
-                    new EventHandler((o, e) => {
-                        RightClickMenu.Close();
-                        foreach (LinkId linkId in connections)
-                            graphViewer.Session.Editor.DeleteLink(linkId);
-                        graphViewer.Graph.UpdateNodeValues();
-                    })) { Enabled = connections.Count > 0 });
-
-                RightClickMenu.Show(graphViewer, graphViewer.GraphToScreen(graphPoint));
+                    OnInputTabRightClick(graphPoint);
+                else
+                    OnOutputTabRightClick(graphPoint);
             }
+        }
+
+        private void OnOutputTabRightClick(Point graphPoint) {
+            var connections = NodeViewModel.OutputLinks.Where(l => l.Item == Item).Select(l => l.Id).ToList();
+            AddDeleteConnectionsItem(connections);
+            AddComputeRecycleLoopItem();
+            RightClickMenu.Show(graphViewer, graphViewer.GraphToScreen(graphPoint));
+        }
+
+        private void OnInputTabRightClick(Point graphPoint) {
+            var connections = NodeViewModel.InputLinks.Where(l => l.Item == Item).Select(l => l.Id).ToList();
+            AddDeleteConnectionsItem(connections);
+            AddRewireInputsItem();
+            RightClickMenu.Show(graphViewer, graphViewer.GraphToScreen(graphPoint));
+        }
+
+        private void AddDeleteConnectionsItem(List<LinkId> connections) {
+            RightClickMenu.Items.Add(new ToolStripMenuItem("Delete connections", null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    foreach (LinkId linkId in connections)
+                        graphViewer.Session.Editor.DeleteLink(linkId);
+                    graphViewer.Graph.UpdateNodeValues();
+                })) { Enabled = connections.Count > 0 });
+        }
+
+        private void AddRewireInputsItem() {
+            bool shiftHeld = (Control.ModifierKeys & Keys.Shift) != 0;
+            bool isMultiSelect = graphViewer.SelectedNodes.Count > 1 && graphViewer.SelectedNodes.Contains((BaseNodeElement)myParent!);
+
+            // When Shift is held, process all ItemQualityPairs sharing the same base IItem; otherwise only the clicked item.
+            List<ItemQualityPair> itemsToProcess = shiftHeld
+                ? (isMultiSelect
+                    ? graphViewer.SelectedNodes.SelectMany(n => n.ViewModel.Inputs)
+                    : NodeViewModel.Inputs)
+                  .Where(i => i.Item == Item.Item)
+                  .Distinct()
+                  .ToList()
+                : [Item];
+
+            bool anyEligible = itemsToProcess.Any(iqp => GetRewireConsumers(iqp, isMultiSelect)
+                .SelectMany(n => n.InputLinks.Where(l => l.Item == iqp)).Count() >= 2);
+
+            string label = shiftHeld
+                ? "Rewire all quality inputs through passthroughs"
+                : "Rewire inputs through passthrough";
+            RightClickMenu.Items.Add(new ToolStripMenuItem(label, null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    foreach (ItemQualityPair iqp in itemsToProcess)
+                        RewireInputGroup(iqp, isMultiSelect);
+                    graphViewer.Graph.UpdateNodeValues();
+                    graphViewer.Graph.UpdateNodeStates(false);
+                    graphViewer.UpdateGraphBounds();
+                    graphViewer.Invalidate();
+                })) { Enabled = anyEligible });
+        }
+
+        private List<INodeViewModel> GetRewireConsumers(ItemQualityPair iqp, bool isMultiSelect) {
+            if (isMultiSelect)
+                return graphViewer.SelectedNodes.Where(n => n.ViewModel.Inputs.Contains(iqp)).Select(n => n.ViewModel).ToList();
+            return NodeViewModel.Inputs.Contains(iqp) ? [NodeViewModel] : [];
+        }
+
+        private void RewireInputGroup(ItemQualityPair iqp, bool isMultiSelect) {
+            var consumers = GetRewireConsumers(iqp, isMultiSelect);
+            if (consumers.Count == 0) return;
+
+            var groupLinks = consumers.SelectMany(n => n.InputLinks.Where(l => l.Item == iqp)).ToList();
+            if (groupLinks.Count < 2) return;
+
+            var supplierIds = groupLinks.Select(l => l.SupplierId).Distinct().ToList();
+            int avgSuppX = 0, avgSuppY = 0;
+            foreach (NodeId sid in supplierIds)
+                if (graphViewer.Session.View.TryGetNode(sid, out INodeViewModel? s) && s is not null) {
+                    avgSuppX += s.Location.X; avgSuppY += s.Location.Y;
+                }
+            if (supplierIds.Count > 0) { avgSuppX /= supplierIds.Count; avgSuppY /= supplierIds.Count; }
+
+            int avgConsX = consumers.Sum(n => n.Location.X) / consumers.Count;
+            int avgConsY = consumers.Sum(n => n.Location.Y) / consumers.Count;
+
+            Point ptMid = graphViewer.Grid.AlignToGrid(new Point(
+                (avgSuppX + avgConsX) / 2,
+                (avgSuppY + avgConsY) / 2));
+
+            NodeId ptId = graphViewer.Session.Editor.CreatePassthroughNode(iqp, ptMid);
+            if (graphViewer.Session.Editor.RequestNodeController(ptId) is PassthroughNodeController ptCtrl)
+                ptCtrl.SetDirection(NodeViewModel.NodeDirection);
+
+            foreach (var link in groupLinks)
+                graphViewer.Session.Editor.DeleteLink(link.Id);
+            foreach (NodeId sid in supplierIds)
+                graphViewer.Session.Editor.CreateLink(sid, ptId, iqp);
+            foreach (INodeViewModel consumer in consumers)
+                graphViewer.Session.Editor.CreateLink(ptId, consumer.Id, iqp);
+        }
+
+        private void AddComputeRecycleLoopItem() {
+            if (Item.Item is not IItem outputItem)
+                return;
+            if (graphViewer.DCache is not DataCache cache)
+                return;
+
+            bool recycleRecipeExists = RecycleLoopBuilder.FindRecyclingRecipe(outputItem, cache) is not null;
+
+            RightClickMenu.Items.Add(new ToolStripSeparator());
+            RightClickMenu.Items.Add(new ToolStripMenuItem("Compute recycle loop to destroy", null,
+                new EventHandler((o, e) => {
+                    RightClickMenu.Close();
+                    BuildRecycleLoop(cache);
+                })) { Enabled = recycleRecipeExists });
+        }
+
+        // Creates the recycler nodes and links for this output tab without triggering a graph refresh.
+        // Call RefreshGraph() once after all tabs have been processed when building multiple loops at once.
+        internal void BuildRecycleLoopNodesOnly(DataCache cache, int yRow = 0) {
+            List<RecycleLoopBuilder.RecycleStep> steps = RecycleLoopBuilder.Build([Item], cache);
+            if (steps.Count == 0)
+                return;
+
+            const int xSpacing = 200;
+            const int ySpacing = 160;
+            Point sourceLocation = NodeViewModel.Location;
+            int newNodeCount = 0;
+
+            var stepNodeIds = new NodeId[steps.Count];
+            for (int i = 0; i < steps.Count; i++) {
+                RecycleLoopBuilder.RecycleStep step = steps[i];
+
+                IRecipeNodeViewModel? existing = graphViewer.Session.View.Nodes
+                    .OfType<IRecipeNodeViewModel>()
+                    .FirstOrDefault(n => n.BaseRecipe.Recipe == step.Recipe
+                                      && n.BaseRecipe.Quality == step.ItemQuality
+                                      && n.Inputs.Contains(step.Ingredient));
+
+                if (existing is not null) {
+                    stepNodeIds[i] = existing.Id;
+                } else {
+                    Point nodeLocation = new(sourceLocation.X + newNodeCount * xSpacing,
+                                             sourceLocation.Y + (yRow + 1) * ySpacing);
+                    if (graphViewer.Grid.ShowGrid)
+                        nodeLocation = graphViewer.Grid.AlignToGrid(nodeLocation);
+
+                    NodeId recyclerNodeId = graphViewer.Session.Editor.CreateRecipeNode(
+                        new RecipeQualityPair(step.Recipe, step.ItemQuality), nodeLocation);
+
+                    if (graphViewer.Session.Editor.RequestNodeController(recyclerNodeId) is BaseNodeController ctrl)
+                        ctrl.SetDirection(NodeViewModel.NodeDirection);
+
+                    stepNodeIds[i] = recyclerNodeId;
+                    newNodeCount++;
+                }
+            }
+
+            graphViewer.Session.Editor.CreateLink(NodeViewModel.Id, stepNodeIds[0], Item);
+
+            for (int i = 0; i < steps.Count; i++) {
+                NodeId supplierNodeId = stepNodeIds[i];
+                foreach (KeyValuePair<ItemQualityPair, int> kv in steps[i].ProductDestinations) {
+                    if (kv.Value < 0) continue;
+                    ItemQualityPair productIqp = kv.Key;
+                    NodeId consumerNodeId = stepNodeIds[kv.Value];
+                    bool alreadyLinked = graphViewer.Session.View.Links
+                        .Any(l => l.SupplierId == supplierNodeId
+                               && l.ConsumerId == consumerNodeId
+                               && l.Item == productIqp);
+                    if (!alreadyLinked)
+                        graphViewer.Session.Editor.CreateLink(supplierNodeId, consumerNodeId, productIqp);
+                }
+            }
+        }
+
+        internal void BuildRecycleLoop(DataCache cache, int yRow = 0) {
+            BuildRecycleLoopNodesOnly(cache, yRow);
+            graphViewer.Graph.UpdateNodeValues();
+            graphViewer.Graph.UpdateNodeStates(false);
+            graphViewer.UpdateGraphBounds();
+            graphViewer.Invalidate();
         }
     }
 }

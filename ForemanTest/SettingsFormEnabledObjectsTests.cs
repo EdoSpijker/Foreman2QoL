@@ -93,7 +93,7 @@ namespace ForemanTest {
                 Presets = [new Preset(MainForm.DefaultPreset, true, true)]
             };
             options.SelectedPreset = options.Presets[0];
-            options.QualitySteps = 5;
+            options.MaxQualityUnlocked = 5;
             options.NodeCountForSimpleView = 300;
             options.IconsOnlyIconSize = 32;
             options.SolverLowPriorityPower = 1;

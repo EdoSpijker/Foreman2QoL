@@ -73,15 +73,15 @@ namespace Foreman {
         }
 
         //editing this value will require the entire graph to be updated as any recipe nodes on it will possibly change the number of products and possibly cause a cascade of removed links
-        private uint maxQualitySteps;
-        public uint MaxQualitySteps {
-            get { return maxQualitySteps; }
+        private uint maxQualityUnlocked;
+        public uint MaxQualityUnlocked {
+            get { return maxQualityUnlocked; }
             set {
-                if (value != maxQualitySteps) {
-                    maxQualitySteps = value;
+                if (value != maxQualityUnlocked) {
+                    maxQualityUnlocked = value;
                     foreach (BaseNode node in nodes) {
                         if (node is RecipeNode rnode)
-                            rnode.MaxQualitySteps = maxQualitySteps;
+                            rnode.MaxQualityUnlocked = maxQualityUnlocked;
                     }
                 }
             }
@@ -339,7 +339,8 @@ namespace Foreman {
             Internal_UpdateLinkedNodes(link);
         }
 
-        //----------------------------------------------Save/Load JSON functions
+        //----------------------------------------------Save/Load
+        //functions
 
         public NewNodeBatch InsertNodesFromDocument(
             DataCache cache,

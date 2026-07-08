@@ -86,7 +86,7 @@ namespace Foreman.Serialization {
         public bool PullOutputNodes { get; init; }
         public double PullOutputNodesPower { get; init; }
         public double LowPriorityPower { get; init; }
-        public uint MaxQualitySteps { get; init; }
+        public uint MaxQualityUnlocked { get; init; }
         public required string DefaultQualityName { get; init; }
     }
 
